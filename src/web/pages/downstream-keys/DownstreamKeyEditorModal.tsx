@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import CenteredModal from '../../components/CenteredModal.js';
+import { api, type DownstreamAccessPreviewResponse } from '../../api.js';
 import { generateDownstreamSkKey } from '../helpers/generateDownstreamSkKey.js';
 import { previewModelRuleMatches, splitModelRuleLines } from '../helpers/modelRulePreview.js';
 import { tr } from '../../i18n.js';
@@ -282,6 +283,15 @@ export default function DownstreamKeyEditorModal({
   const [siteSearch, setSiteSearch] = useState('');
   const [credentialSearch, setCredentialSearch] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  // Combined "what can this key reach" preview. Computed server-side so the
+  // result cannot drift from the request-time gate; only the draft policy here
+  // is local state. See downstreamKeyAccessPreviewService for the semantics.
+  const [accessPreview, setAccessPreview] = useState<{
+    loading: boolean;
+    error: string | null;
+    result: DownstreamAccessPreviewResponse | null;
+  }>({ loading: false, error: null, result: null });
+  const [accessPreviewSearch, setAccessPreviewSearch] = useState('');
 
   useEffect(() => {
     if (!open) {
@@ -353,6 +363,56 @@ export default function DownstreamKeyEditorModal({
 
   const selectedModelCount = form.selectedModels.length + form.modelPatternsText.split(/\r?\n/g).filter((pattern) => pattern.trim()).length;
   const selectedGroupCount = normalizedSelectedGroupRouteIds.length;
+
+  useEffect(() => {
+    if (!open || !advancedOpen) return;
+    let cancelled = false;
+    // Debounced: ticking several boxes fires one preview, not one per click.
+    const timer = setTimeout(() => {
+      setAccessPreview((prev) => ({ ...prev, loading: true, error: null }));
+      api.previewDownstreamKeyAccess({
+        supportedModels: [...form.selectedModels, ...splitModelRuleLines(form.modelPatternsText)],
+        allowedRouteIds: normalizedSelectedGroupRouteIds,
+        allowedSiteIds: form.allowedSiteIds,
+        allowedCredentialRefs: form.allowedCredentialRefs as unknown as Array<Record<string, unknown>>,
+        minUpstreamRate: form.minUpstreamRate,
+        maxUpstreamRate: form.maxUpstreamRate,
+      }).then((result) => {
+        if (cancelled) return;
+        setAccessPreview({ loading: false, error: null, result });
+      }).catch((error: unknown) => {
+        if (cancelled) return;
+        setAccessPreview({
+          loading: false,
+          error: (error as Error)?.message || tr('预览失败'),
+          result: null,
+        });
+      });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    open,
+    advancedOpen,
+    form.selectedModels,
+    form.modelPatternsText,
+    normalizedSelectedGroupRouteIds,
+    form.allowedSiteIds,
+    form.allowedCredentialRefs,
+    form.minUpstreamRate,
+    form.maxUpstreamRate,
+  ]);
+
+  const accessPreviewModels = useMemo(() => {
+    const result = accessPreview.result;
+    if (!result) return [] as DownstreamAccessPreviewResponse['models'];
+    const keyword = accessPreviewSearch.trim().toLowerCase();
+    if (!keyword) return result.models;
+    return result.models.filter((entry) => entry.model.toLowerCase().includes(keyword));
+  }, [accessPreview.result, accessPreviewSearch]);
+  const accessPreviewVisible = accessPreviewModels.slice(0, 120);
   const inputStyle: React.CSSProperties = {
     width: '100%',
     padding: '10px 12px',
@@ -764,6 +824,74 @@ export default function DownstreamKeyEditorModal({
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Combined preview: the three allow-lists above are AND-ed at request
+                  time, so the only trustworthy answer to "which models can this key
+                  use" comes from the router itself (see access-preview endpoint). */}
+              <div className="downstream-key-advanced-panel">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div>
+                    <div className="downstream-key-modal-section-title">{tr('可访问模型预览')}</div>
+                    <div className="downstream-key-modal-help">{tr('按当前勾选的站点、API Key/令牌、模型白名单与倍率上限，实时计算这个密钥实际能访问哪些模型。')}</div>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-muted)', flex: 'none' }}>
+                    {accessPreview.loading ? tr('计算中...') : null}
+                  </div>
+                </div>
+                {accessPreview.error ? (
+                  <div style={{ fontSize: 12, color: 'var(--color-danger)' }}>{accessPreview.error}</div>
+                ) : null}
+                {accessPreview.result ? (
+                  <>
+                    <div className="downstream-key-modal-meta">
+                      <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>{tr('可达')} {accessPreview.result.summary.reachable} {tr('个模型')}</span>
+                      <span style={{ marginLeft: 8 }}>
+                        {tr('不可达')} {accessPreview.result.summary.blocked} {tr('个模型')} · {tr('共')} {accessPreview.result.summary.modelsTotal} {tr('个')}
+                      </span>
+                      {accessPreview.result.summary.truncated ? (
+                        <span style={{ marginLeft: 8, color: 'var(--color-warning)' }}>{tr('仅评估了前 N 个模型')}</span>
+                      ) : null}
+                    </div>
+                    {accessPreview.result.summary.reasons.length > 0 ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {accessPreview.result.summary.reasons.map((reason) => (
+                          <span key={reason.code} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, border: '1px solid var(--color-border-light)', color: 'var(--color-text-secondary)' }}>
+                            {tr(reason.label)} ×{reason.count}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    <div className="toolbar-search" style={{ maxWidth: '100%' }}>
+                      <input value={accessPreviewSearch} onChange={(e) => setAccessPreviewSearch(e.target.value)} placeholder={tr('搜索模型')} />
+                    </div>
+                    <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {accessPreviewVisible.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{tr('暂无匹配模型')}</div>
+                      ) : accessPreviewVisible.map((entry) => (
+                        <div key={entry.model} style={{ padding: '6px 10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border-light)', background: entry.reachable ? 'var(--color-bg-card)' : 'var(--color-bg-inset)' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <span style={{ width: 6, height: 6, borderRadius: '50%', flex: 'none', background: entry.reachable ? 'var(--color-success)' : 'var(--color-text-muted)' }} />
+                            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.model}</span>
+                            <span style={{ fontSize: 11, color: 'var(--color-text-muted)', marginLeft: 'auto', flex: 'none' }}>
+                              {entry.reachable
+                                ? `${entry.channels} ${tr('个通道')}${entry.sites.length ? ` · ${entry.sites.join(' / ')}` : ''}`
+                                : entry.reasons.map((reason) => `${tr(reason.label)} ×${reason.count}`).join('；')}
+                            </span>
+                          </div>
+                          {entry.reachable && entry.warnings.length > 0 ? (
+                            <div style={{ fontSize: 11, color: 'var(--color-warning)', marginTop: 2 }}>
+                              {tr('当前状态')}：{entry.warnings.map((reason) => `${tr(reason.label)} ×${reason.count}`).join('；')}
+                            </div>
+                          ) : null}
+                        </div>
+                      ))}
+                      {accessPreviewModels.length > accessPreviewVisible.length ? (
+                        <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{tr('还有更多模型未显示，可用搜索缩小范围')}</div>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
               </div>
             </div>
           </div>

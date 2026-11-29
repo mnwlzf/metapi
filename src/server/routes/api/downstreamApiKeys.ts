@@ -8,7 +8,9 @@ import {
   normalizeDownstreamApiKeyPayload,
   toDownstreamApiKeyPolicyView,
   toPersistenceJson,
+  toPolicyFromView,
 } from '../../services/downstreamApiKeyService.js';
+import { previewDownstreamKeyAccess } from '../../services/downstreamKeyAccessPreviewService.js';
 import type { DownstreamCredentialRef } from '../../services/downstreamPolicyTypes.js';
 import {
   readDownstreamApiKeyTrendBuckets,
@@ -468,6 +470,48 @@ export async function downstreamApiKeysRoutes(app: FastifyInstance) {
       success: true,
       items: await listDownstreamApiKeys(),
     };
+  });
+
+  /**
+   * Draft-policy preview for the editor: "with the boxes I have ticked right
+   * now, which models can this key actually reach, and why not the rest".
+   *
+   * Read-only and side-effect free: nothing is persisted, no selection is
+   * recorded, and the policy is the same normalizer the create/update path uses
+   * so a preview can never disagree with what would be saved.
+   */
+  app.post<{ Body: unknown }>('/api/downstream-keys/access-preview', async (request, reply) => {
+    const rawBody = request.body;
+    if (rawBody !== undefined && (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody))) {
+      return reply.code(400).send({ success: false, message: '请求体必须是对象' });
+    }
+    const body = (rawBody ?? {}) as Record<string, unknown>;
+
+    let normalized: ReturnType<typeof normalizeDownstreamApiKeyPayload>;
+    try {
+      normalized = normalizeDownstreamApiKeyPayload({
+        supportedModels: body.supportedModels,
+        modelMappings: body.modelMappings,
+        allowedRouteIds: body.allowedRouteIds,
+        siteWeightMultipliers: body.siteWeightMultipliers,
+        allowedSiteIds: body.allowedSiteIds,
+        allowedCredentialRefs: body.allowedCredentialRefs,
+        minUpstreamRate: body.minUpstreamRate,
+        maxUpstreamRate: body.maxUpstreamRate,
+      });
+    } catch (error: unknown) {
+      return reply.code(400).send({ success: false, message: (error as Error)?.message || '参数无效' });
+    }
+
+    const policy = toPolicyFromView(normalized);
+    const models = Array.isArray(body.models)
+      ? body.models.filter((model): model is string => typeof model === 'string')
+      : undefined;
+    const rawLimit = Number(body.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : undefined;
+
+    const preview = await previewDownstreamKeyAccess({ policy, models, limit });
+    return { success: true, ...preview };
   });
 
   app.post<{ Body: unknown }>('/api/downstream-keys', async (request, reply) => {

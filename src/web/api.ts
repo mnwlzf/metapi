@@ -618,6 +618,34 @@ export type DownstreamApiKeyTrendBucket = {
   totalCost: number;
 };
 
+export type DownstreamAccessPreviewReason = {
+  code: string;
+  label: string;
+  count: number;
+};
+
+export type DownstreamAccessPreviewModel = {
+  model: string;
+  reachable: boolean;
+  channels: number;
+  sites: string[];
+  credentials: string[];
+  reasons: DownstreamAccessPreviewReason[];
+  warnings: DownstreamAccessPreviewReason[];
+};
+
+export type DownstreamAccessPreviewResponse = {
+  success: boolean;
+  summary: {
+    modelsTotal: number;
+    reachable: number;
+    blocked: number;
+    truncated: boolean;
+    reasons: DownstreamAccessPreviewReason[];
+  };
+  models: DownstreamAccessPreviewModel[];
+};
+
 export type DownstreamApiKeyTrendResponse = {
   success: boolean;
   range: '24h' | '7d' | 'all';
@@ -1313,6 +1341,26 @@ export const api = {
       timeoutMs: 120_000,
     }),
   getDownstreamApiKeys: () => request('/api/downstream-keys'),
+  /**
+   * Read-only: evaluate a *draft* policy and report which models the key could
+   * reach, with per-model blocking reasons. Same normalizer as the save path.
+   */
+  previewDownstreamKeyAccess: (data: {
+    supportedModels?: string[];
+    modelMappings?: Array<{ from: string; to: string }>;
+    allowedRouteIds?: number[];
+    siteWeightMultipliers?: Record<string, number>;
+    allowedSiteIds?: number[];
+    allowedCredentialRefs?: Array<Record<string, unknown>>;
+    minUpstreamRate?: number | string | null;
+    maxUpstreamRate?: number | string | null;
+    models?: string[];
+    limit?: number;
+  }) =>
+    request<DownstreamAccessPreviewResponse>('/api/downstream-keys/access-preview', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   createDownstreamApiKey: (data: DownstreamApiKeyPayload) =>
     request('/api/downstream-keys', {
       method: 'POST',
