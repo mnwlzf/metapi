@@ -134,44 +134,60 @@ export function formatProxyLogTokenPair(
   return `${input == null ? '-' : formatProxyLogTokenValue(input)} / ${output == null ? '-' : formatProxyLogTokenValue(output)}`;
 }
 
-// Timing column, ported from NewAPI's TimingMetricsCell / StreamTpsCell so the
-// usage log reads the same in both dashboards:
-//   web/src/features/usage-logs/components/timing-metrics-cell.tsx
-//   web/src/features/usage-logs/lib/format.ts (get*Color thresholds)
+// Timing column. Thresholds and colours mirror sub2api's 延迟健康度 so the
+// usage log grades a request exactly the same way in both dashboards:
+//   sub2api/frontend/src/utils/latencyHealth.ts
+//   first token: 10s / 30s / 60s；duration: 60s / 180s / 300s；four colour tiers.
 
-export type ProxyLogTimingVariant = 'success' | 'warning' | 'danger';
+export type ProxyLogTimingVariant = 'good' | 'warn' | 'slow' | 'critical';
 
-/** NewAPI getTimeColor: duration based thresholds (seconds). */
-export function getProxyLogTimeVariant(seconds: number): ProxyLogTimingVariant {
-  if (seconds < 10) return 'success';
-  if (seconds < 30) return 'warning';
-  return 'danger';
+export const PROXY_LOG_FIRST_TOKEN_THRESHOLDS_MS = {
+  warn: 10_000,
+  slow: 30_000,
+  critical: 60_000,
+} as const;
+
+export const PROXY_LOG_DURATION_THRESHOLDS_MS = {
+  warn: 60_000,
+  slow: 180_000,
+  critical: 300_000,
+} as const;
+
+interface ProxyLogTimingThresholds {
+  warn: number;
+  slow: number;
+  critical: number;
 }
 
-/** NewAPI getFirstResponseTimeColor: first-token thresholds (seconds). */
+function classifyProxyLogTiming(
+  ms: number,
+  thresholds: ProxyLogTimingThresholds,
+): ProxyLogTimingVariant {
+  if (!Number.isFinite(ms) || ms <= 0) return 'good';
+  if (ms >= thresholds.critical) return 'critical';
+  if (ms >= thresholds.slow) return 'slow';
+  if (ms >= thresholds.warn) return 'warn';
+  return 'good';
+}
+
+/** sub2api firstTokenSeverity: 首字 10s 内正常、10–30s 偏慢、30–60s 缓慢、60s+ 严重。 */
 export function getProxyLogFirstTokenVariant(seconds: number): ProxyLogTimingVariant {
-  if (seconds < 5) return 'success';
-  if (seconds < 10) return 'warning';
-  return 'danger';
+  return classifyProxyLogTiming(seconds * 1000, PROXY_LOG_FIRST_TOKEN_THRESHOLDS_MS);
 }
 
-/** NewAPI getThroughputColor: generation speed thresholds. */
-export function getProxyLogThroughputVariant(tokensPerSecond: number): ProxyLogTimingVariant {
-  if (tokensPerSecond >= 30) return 'success';
-  if (tokensPerSecond >= 15) return 'warning';
-  return 'danger';
+/** sub2api durationSeverity: 总耗时 1min / 3min / 5min 三档。 */
+export function getProxyLogTimeVariant(seconds: number): ProxyLogTimingVariant {
+  return classifyProxyLogTiming(seconds * 1000, PROXY_LOG_DURATION_THRESHOLDS_MS);
 }
 
 /**
- * NewAPI getResponseTimeColor: judge the duration by throughput once there is
- * enough output to measure, otherwise fall back to the plain duration scale.
+ * sub2api grades 耗时 by wall-clock duration only（不按吞吐量折算），
+ * 这里保留独立入口，方便调用方语义清晰。
  */
 export function getProxyLogResponseTimeVariant(
   seconds: number,
-  completionTokens: number,
 ): ProxyLogTimingVariant {
-  if (completionTokens < 100 || seconds <= 0) return getProxyLogTimeVariant(seconds);
-  return getProxyLogThroughputVariant(completionTokens / seconds);
+  return getProxyLogTimeVariant(seconds);
 }
 
 /** NewAPI formatUseTime: `0.8s` / `12.3s` under a minute, `1m 5s` past it.
@@ -187,15 +203,17 @@ export function formatProxyLogUseTime(seconds: number): string {
 }
 
 export function proxyLogTimingTextColor(variant: ProxyLogTimingVariant): string {
-  if (variant === 'success') return 'var(--color-success)';
-  if (variant === 'warning') return 'var(--color-warning)';
+  if (variant === 'good') return 'var(--color-success)';
+  if (variant === 'warn') return 'var(--color-warning)';
+  if (variant === 'slow') return 'var(--color-caution)';
   return 'var(--color-danger)';
 }
 
-/** Softened fills for the full-height timing bar (NewAPI barColorMap). */
+/** Softened fills for the full-height timing bar (mirrors the text tiers). */
 export function proxyLogTimingBarColor(variant: ProxyLogTimingVariant): string {
-  if (variant === 'success') return 'color-mix(in srgb, var(--color-success) 90%, transparent)';
-  if (variant === 'warning') return 'color-mix(in srgb, var(--color-warning) 80%, transparent)';
+  if (variant === 'good') return 'color-mix(in srgb, var(--color-success) 90%, transparent)';
+  if (variant === 'warn') return 'color-mix(in srgb, var(--color-warning) 80%, transparent)';
+  if (variant === 'slow') return 'color-mix(in srgb, var(--color-caution) 80%, transparent)';
   return 'color-mix(in srgb, var(--color-danger) 80%, transparent)';
 }
 

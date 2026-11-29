@@ -25,6 +25,9 @@
   --color-success-soft: oklch(0.938 0.060 152);
   --color-warning: oklch(0.565 0.150 57);
   --color-warning-soft: oklch(0.945 0.055 58);
+  /* Fourth latency tier: sits between warning (amber) and danger (red), matching
+     sub2api's orange step so both dashboards grade slow requests the same. */
+  --color-caution: oklch(0.640 0.170 45);
   --color-danger: oklch(0.555 0.180 25);
   --color-danger-soft: oklch(0.938 0.060 25);
   --color-info: oklch(0.540 0.148 255);
@@ -73,6 +76,7 @@
   --color-success-soft: oklch(0.298 0.055 152);
   --color-warning: oklch(0.740 0.140 65);
   --color-warning-soft: oklch(0.335 0.068 62);
+  --color-caution: oklch(0.760 0.150 55);
   --color-danger: oklch(0.663 0.170 25);
   --color-danger-soft: oklch(0.338 0.068 25);
   --color-info: oklch(0.700 0.138 255);

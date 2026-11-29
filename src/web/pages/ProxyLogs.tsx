@@ -1626,7 +1626,6 @@ export default function ProxyLogs() {
                         <ProxyLogTimingCell
                           firstByteLatencyMs={detailLog.firstByteLatencyMs}
                           latencyMs={log.latencyMs}
-                          completionTokens={detailLog.completionTokens}
                           isStream={detailLog.isStream}
                         />
                       </div>
@@ -2127,7 +2126,6 @@ export default function ProxyLogs() {
                         <ProxyLogTimingCell
                           firstByteLatencyMs={detailLog.firstByteLatencyMs}
                           latencyMs={log.latencyMs}
-                          completionTokens={detailLog.completionTokens}
                           isStream={detailLog.isStream}
                         />
                       </td>

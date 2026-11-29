@@ -5,11 +5,11 @@ import {
   formatTokensPerSecond,
   getProxyLogFirstTokenVariant,
   getProxyLogResponseTimeVariant,
-  getProxyLogThroughputVariant,
   getProxyLogTimeVariant,
   proxyLogKeyChipColors,
   proxyLogKeyHue,
   proxyLogRetryColor,
+  proxyLogTimingTextColor,
   resolveProxyLogInputTokens,
 } from './proxyLogsHelpers.js';
 
@@ -50,26 +50,36 @@ describe('usage log cache-aware token display', () => {
   });
 });
 
-describe('timing column (ported from NewAPI)', () => {
-  it('scales first-token and duration variants with the NewAPI thresholds', () => {
-    expect(getProxyLogFirstTokenVariant(4.9)).toBe('success');
-    expect(getProxyLogFirstTokenVariant(5)).toBe('warning');
-    expect(getProxyLogFirstTokenVariant(10)).toBe('danger');
-    expect(getProxyLogTimeVariant(9.9)).toBe('success');
-    expect(getProxyLogTimeVariant(10)).toBe('warning');
-    expect(getProxyLogTimeVariant(30)).toBe('danger');
+describe('timing column (sub2api thresholds)', () => {
+  it('grades 首字 with sub2api firstTokenSeverity thresholds', () => {
+    expect(getProxyLogFirstTokenVariant(9.9)).toBe('good');
+    expect(getProxyLogFirstTokenVariant(10)).toBe('warn');
+    expect(getProxyLogFirstTokenVariant(29.9)).toBe('warn');
+    expect(getProxyLogFirstTokenVariant(30)).toBe('slow');
+    expect(getProxyLogFirstTokenVariant(59.9)).toBe('slow');
+    expect(getProxyLogFirstTokenVariant(60)).toBe('critical');
   });
 
-  it('judges duration by throughput once the output is measurable', () => {
-    // 230 tokens in 19.0s ≈ 12 t/s → danger, even though 19s alone is warning.
-    expect(getProxyLogResponseTimeVariant(19.033, 230)).toBe('danger');
-    // Under 100 completion tokens the plain duration scale applies.
-    expect(getProxyLogResponseTimeVariant(19.033, 12)).toBe('warning');
-    expect(getProxyLogThroughputVariant(30)).toBe('success');
-    expect(getProxyLogThroughputVariant(15)).toBe('warning');
+  it('grades 耗时 with sub2api durationSeverity thresholds（纯墙钟，不折算吞吐）', () => {
+    expect(getProxyLogTimeVariant(59.9)).toBe('good');
+    expect(getProxyLogTimeVariant(60)).toBe('warn');
+    expect(getProxyLogTimeVariant(179.9)).toBe('warn');
+    expect(getProxyLogTimeVariant(180)).toBe('slow');
+    expect(getProxyLogTimeVariant(299.9)).toBe('slow');
+    expect(getProxyLogTimeVariant(300)).toBe('critical');
+    // sub2api 不看吞吐量：19s 就是 good，哪怕 230 token 只跑了 12 tok/s。
+    expect(getProxyLogResponseTimeVariant(19.033)).toBe('good');
+    expect(getProxyLogResponseTimeVariant(65)).toBe('warn');
   });
 
-  it('formats the duration the NewAPI way', () => {
+  it('maps the four severity tiers to sub2api colours', () => {
+    expect(proxyLogTimingTextColor('good')).toBe('var(--color-success)');
+    expect(proxyLogTimingTextColor('warn')).toBe('var(--color-warning)');
+    expect(proxyLogTimingTextColor('slow')).toBe('var(--color-caution)');
+    expect(proxyLogTimingTextColor('critical')).toBe('var(--color-danger)');
+  });
+
+  it('formats the duration the same way', () => {
     expect(formatProxyLogUseTime(0.84)).toBe('840ms');
     expect(formatProxyLogUseTime(0.022)).toBe('22ms');
     expect(formatProxyLogUseTime(19.033)).toBe('19.0s');

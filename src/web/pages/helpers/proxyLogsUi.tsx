@@ -11,9 +11,10 @@ import {
 import { tr } from '../../i18n.js';
 
 /**
- * Usage-log timing cell: first token + duration in one column, ported from
- * NewAPI's TimingMetricsCell
- * (web/src/features/usage-logs/components/timing-metrics-cell.tsx).
+ * Usage-log timing cell: first token + duration in one column.
+ * Layout is ported from NewAPI's TimingMetricsCell, but the colour grading now
+ * follows sub2api（首字 10/30/60s，耗时 60/180/300s，四档绿/黄/橙/红），
+ * so a request reads the same in both dashboards.
  * A thin status bar sits left of the labels; streaming rows split it into the
  * first-token and duration colors, non-streaming rows show the duration only.
  * Colors live in the bar and the numeric text — no background chips.
@@ -21,12 +22,10 @@ import { tr } from '../../i18n.js';
 export function ProxyLogTimingCell({
   firstByteLatencyMs,
   latencyMs,
-  completionTokens,
   isStream,
 }: {
   firstByteLatencyMs?: number | null;
   latencyMs?: number | null;
-  completionTokens?: number | null;
   isStream?: boolean | null;
 }) {
   const showFirstToken = isStream === true;
@@ -43,7 +42,7 @@ export function ProxyLogTimingCell({
     : getProxyLogFirstTokenVariant(firstTokenSeconds);
   const totalVariant = latencySeconds == null
     ? null
-    : getProxyLogResponseTimeVariant(latencySeconds, completionTokens ?? 0);
+    : getProxyLogResponseTimeVariant(latencySeconds);
 
   return (
     <div data-testid="proxy-log-timing" style={{ display: 'flex', alignItems: 'stretch', gap: 8 }}>
