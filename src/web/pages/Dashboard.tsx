@@ -739,20 +739,20 @@ export default function Dashboard({
         </div>
       </div>
 
-      <nav className="dashboard-navigation" aria-label="仪表盘视图">
+      <nav className="dashboard-navigation" aria-label={tr('仪表盘视图')}>
         <div className="dashboard-view-links">
           {([
-            ['overview', '运行总览'], ['access', '服务接入'],
+            ['overview', tr('运行总览')], ['access', tr('服务接入')],
           ] as const).map(([key, label]) => (
             <Link key={key} to={key === 'overview' ? '/' : `/?tab=${key}`} aria-current={dashboardTab === key ? 'page' : undefined}>
-              {tr(label)}
+              {label}
             </Link>
           ))}
         </div>
         <Link className="dashboard-consumption-link" to="/consumption">消费分析 ↗</Link>
       </nav>
 
-      {dashboardTab === 'overview' && <section aria-label="运行总览">
+      {dashboardTab === 'overview' && <section aria-label={tr('运行总览')}>
       <div className="dashboard-stat-grid">
         <div className="stat-card animate-slide-up stagger-1">
           <div className="stat-card-header">
@@ -794,12 +794,12 @@ export default function Dashboard({
             <div className="dashboard-stat-content">
               <div className="stat-label">上游累计实际消费（周期由上游定义）</div>
               <div className="stat-value animate-count-up">
-                {data?.totalUsed == null ? '待同步' : `$${totalUsed.toFixed(2)}`}
+                {data?.totalUsed == null ? tr('待同步') : `$${totalUsed.toFixed(2)}`}
                 <span
                   className="dashboard-stat-inline"
                   style={{ color: todaySpend > 0 ? 'var(--color-danger)' : 'var(--color-text-muted)' }}
                 >
-                  {tr('（今日 -')}{data?.todaySpend == null ? '待同步' : todaySpend.toFixed(2)}{tr('）')}
+                  {tr('（今日 -')}{data?.todaySpend == null ? tr('待同步') : todaySpend.toFixed(2)}{tr('）')}
                 </span>
               </div>
             </div>
@@ -846,7 +846,7 @@ export default function Dashboard({
             </div>
             <div className="dashboard-stat-content">
               <div className="stat-label">今日上游实际消费{data?.actualCostCoverage && data.actualCostCoverage.covered < data.actualCostCoverage.expected ? `（已同步 ${data.actualCostCoverage.covered}/${data.actualCostCoverage.expected}）` : ''}</div>
-              <div className="stat-value animate-count-up">{data?.todaySpend == null ? '待同步' : `$${todaySpend.toFixed(2)}`}</div>
+              <div className="stat-value animate-count-up">{data?.todaySpend == null ? tr('待同步') : `$${todaySpend.toFixed(2)}`}</div>
             </div>
             <StatSparkline values={dailySpendSeries} color="var(--color-warning)" />
           </div>
@@ -949,7 +949,7 @@ export default function Dashboard({
       <div className="dashboard-overview-footer">
         <div>
           <strong>费用来自上游实际统计 · USD</strong>
-          <span>{data?.actualCostCoverage ? `今日已同步 ${data.actualCostCoverage.covered} / ${data.actualCostCoverage.expected} 个账号` : '未同步的费用显示为待同步'} · 调用与性能按本系统请求统计</span>
+          <span>{data?.actualCostCoverage ? `${tr('今日已同步')} ${data.actualCostCoverage.covered} / ${data.actualCostCoverage.expected} ${tr('个账号')}` : tr('未同步的费用显示为待同步')} · {tr('调用与性能按本系统请求统计')}</span>
         </div>
         <Link to="/consumption">按站点、账号、模型、Key 查看费用 →</Link>
       </div>
@@ -991,7 +991,7 @@ export default function Dashboard({
         </div>
       )}
       </section>}
-      {dashboardTab === 'access' && <section aria-label="服务接入">
+      {dashboardTab === 'access' && <section aria-label={tr('服务接入')}>
       <div className="card dashboard-endpoint-card" style={{ padding: 16, marginBottom: 16, border: '1px solid var(--color-border)' }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--color-text-primary)', marginBottom: 4 }}>{tr('服务地址')}</div>
         <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5, marginBottom: 12 }}>{tr('在 Cursor、Codex、Claude Code 或 OpenAI SDK 中配置 Base URL 时使用')}</div>
@@ -1101,10 +1101,10 @@ export default function Dashboard({
           ) : null}
         </div>
       </div>
-      <div className="dashboard-access-links"><Link to="/downstream-keys">下游密钥 →</Link><Link to="/routes">模型路由 →</Link></div>
+      <div className="dashboard-access-links"><Link to="/downstream-keys">{tr('下游密钥')} →</Link><Link to="/routes">{tr('模型路由')} →</Link></div>
       </section>}
 
-      {dashboardTab === 'overview' && <section aria-label="站点与模型分析" className="chart-container site-observability-panel dashboard-overview-observability">
+      {dashboardTab === 'overview' && <section aria-label={tr('站点与模型分析')} className="chart-container site-observability-panel dashboard-overview-observability">
         <div className="site-observability-header">
           <div>
             <div className="site-observability-title">

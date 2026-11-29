@@ -281,13 +281,13 @@ export function SiteBalanceDisplay(props: {
           +{reward.toFixed(2)}
         </span>
       ) : null}
-      {spend == null ? <span className="site-balance-spend" title="上游实际消费尚未同步">待同步</span> : spend > 0 ? (
+      {spend == null ? <span className="site-balance-spend" title={tr('上游实际消费尚未同步')}>{tr('待同步')}</span> : spend > 0 ? (
         <span className="site-balance-spend" style={{ marginLeft: 4 }}>
           -{spend.toFixed(2)}
         </span>
       ) : null}
       {actualCostCoverage && actualCostCoverage.covered < actualCostCoverage.expected && (
-        <small className="site-balance-spend" title="当前金额只包含已同步账号的上游实际消费，未同步部分不按零计算">
+        <small className="site-balance-spend" title={tr('当前金额只包含已同步账号的上游实际消费，未同步部分不按零计算')}>
           已同步 {actualCostCoverage.covered}/{actualCostCoverage.expected}
         </small>
       )}

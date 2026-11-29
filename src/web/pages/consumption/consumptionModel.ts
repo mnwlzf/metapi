@@ -1,4 +1,5 @@
 import type { UsageMetrics, UsageModel, UsageOverview, UsageStats } from '../../../server/shared/upstreamUsage.js';
+import { tr } from '../../i18n.js';
 
 export const metricKeys = ['actualCost', 'originalCost', 'requests', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'totalTokens'] as const;
 export function emptyMetrics(): UsageMetrics { return Object.fromEntries(metricKeys.map((key) => [key, null])) as UsageMetrics; }
@@ -9,7 +10,7 @@ export function money(value: number | null | undefined): string {
   return value == null ? '—' : `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
 }
 export function count(value: number | null | undefined): string { return value == null ? '—' : value.toLocaleString('zh-CN'); }
-export function when(value: string | number | null | undefined): string { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '尚未同步'; }
+export function when(value: string | number | null | undefined): string { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : tr('尚未同步'); }
 export function percent(part: number | null, total: number | null): string { return part !== null && total !== null && total > 0 ? `${(part / total * 100).toFixed(1)}%` : '—'; }
 
 export type ConsumptionFilter = { start: string; end: string; siteId: string; accountId?: string; platform: string; model: string };
