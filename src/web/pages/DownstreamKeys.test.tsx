@@ -596,6 +596,69 @@ describe('DownstreamKeys page', () => {
     }
   });
 
+  it('previews which models the whitelist rules match while typing', async () => {
+    apiMock.getRoutesLite.mockResolvedValue([
+      { id: 21, modelPattern: 'deepseek-v4-pro', displayName: '', enabled: true },
+      { id: 22, modelPattern: 'deepseek-v4.1-flash', displayName: '', enabled: true },
+      { id: 23, modelPattern: 'gpt-6.1-sol', displayName: '', enabled: true },
+    ]);
+
+    let root!: WebTestRenderer;
+    try {
+      await act(async () => {
+        root = create(
+          <MemoryRouter initialEntries={['/downstream-keys']}>
+            <ToastProvider>
+              <DownstreamKeys />
+            </ToastProvider>
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+
+      const createBtn = root!.root.findAll((node) => node.type === 'button' && collectText(node).includes('新增下游密钥'))[0];
+      await act(async () => {
+        createBtn.props.onClick();
+      });
+      await flushMicrotasks();
+
+      const advancedBtn = root!.root.findAll((node) => node.type === 'button' && collectText(node).includes('高级配置'))[0];
+      await act(async () => {
+        advancedBtn.props.onClick();
+      });
+      await flushMicrotasks();
+
+      const ruleInput = root!.root.findAll(
+        (node) => node.type === 'textarea' && node.props['aria-label'] === '模型匹配规则',
+      )[0];
+
+      const modelPanelText = () => collectText(
+        root!.root
+          .findAll((node) => node.props.className === 'downstream-key-advanced-panel')
+          .find((node) => collectText(node).includes('模型白名单'))!,
+      );
+
+      await act(async () => {
+        ruleInput.props.onChange({ target: { value: 're:^deepseek-.*$' } });
+      });
+      await flushMicrotasks();
+
+      expect(modelPanelText()).toContain('规则命中');
+      expect(modelPanelText()).toContain('deepseek-v4-pro');
+      expect(modelPanelText()).toContain('deepseek-v4.1-flash');
+      expect(modelPanelText()).not.toContain('gpt-6.1-sol、');
+
+      await act(async () => {
+        ruleInput.props.onChange({ target: { value: '^deepseek-.*$' } });
+      });
+      await flushMicrotasks();
+
+      expect(modelPanelText()).toContain('当前规则没有匹配到任何模型');
+    } finally {
+      root?.unmount();
+    }
+  });
+
   it('lets operators explicitly select all exact models and all group routes before saving', async () => {
     apiMock.getRoutesLite.mockResolvedValue([
       { id: 11, modelPattern: 'claude-*', displayName: '默认群组', enabled: true },

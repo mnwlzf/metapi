@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import CenteredModal from '../../components/CenteredModal.js';
 import { generateDownstreamSkKey } from '../helpers/generateDownstreamSkKey.js';
+import { previewModelRuleMatches, splitModelRuleLines } from '../helpers/modelRulePreview.js';
 import { tr } from '../../i18n.js';
 
 const DOWNSTREAM_KEY_PREFIX = 'sk-';
@@ -315,6 +316,15 @@ export default function DownstreamKeyEditorModal({
     return exactModels.filter((model) => model.toLowerCase().includes(keyword));
   }, [exactModels, modelSearch]);
 
+  const modelRuleLines = useMemo(
+    () => splitModelRuleLines(form.modelPatternsText),
+    [form.modelPatternsText],
+  );
+  const modelRulePreview = useMemo(
+    () => previewModelRuleMatches(exactModels, modelRuleLines),
+    [exactModels, modelRuleLines],
+  );
+
   const filteredGroups = useMemo(() => {
     const keyword = groupSearch.trim().toLowerCase();
     if (!keyword) return groupRouteOptions;
@@ -553,6 +563,35 @@ export default function DownstreamKeyEditorModal({
                     style={{ ...inputStyle, resize: 'vertical', fontFamily: 'var(--font-mono)' }}
                   />
                   <span className="downstream-key-modal-help">{tr('每行一条；正则以 re: 开头，普通规则支持 * 和 ? 通配。')}</span>
+                  {modelRuleLines.length > 0 ? (
+                    <span
+                      className="downstream-key-rule-preview"
+                      style={{ display: 'grid', gap: 2, fontSize: 12, lineHeight: 1.5 }}
+                    >
+                      {modelRulePreview.invalid.length > 0 ? (
+                        <span style={{ color: 'var(--color-danger)' }}>
+                          {tr('规则无效')}：
+                          {modelRulePreview.invalid
+                            .map((item) => `${item.rule}（${item.reason}）`)
+                            .join('；')}
+                        </span>
+                      ) : null}
+                      {modelRulePreview.matched.length > 0 ? (
+                        <span>
+                          <span style={{ color: 'var(--color-success)' }}>
+                            {tr('规则命中')} {modelRulePreview.matched.length} {tr('个模型')}
+                          </span>
+                          <span style={{ color: 'var(--color-text-muted)' }}>
+                            ：{modelRulePreview.matched.join('、')}
+                          </span>
+                        </span>
+                      ) : (
+                        <span style={{ color: 'var(--color-warning)' }}>
+                          {tr('当前规则没有匹配到任何模型（按已配置的模型路由预览）')}
+                        </span>
+                      )}
+                    </span>
+                  ) : null}
                 </label>
                 <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {filteredModels.length === 0 ? (
