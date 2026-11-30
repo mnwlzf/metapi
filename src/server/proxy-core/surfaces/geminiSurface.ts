@@ -5,6 +5,7 @@ import { config, resolveProxyStreamIdleTimeoutMs } from '../../config.js';
 import { formatUtcSqlDateTime } from '../../services/localTimeService.js';
 import { parseProxyUsage } from '../../services/proxyUsageParser.js';
 import { isModelAllowedByPolicyOrAllowedRoutes } from '../../services/downstreamApiKeyService.js';
+import { resolveUpstreamGroupRate } from '../../services/upstreamGroupRateResolver.js';
 import { tokenRouter } from '../../services/tokenRouter.js';
 import { resolveChannelProxyUrl, withSiteRecordProxyRequestInit } from '../../services/siteProxy.js';
 import * as routeRefreshWorkflow from '../../services/routeRefreshWorkflow.js';
@@ -289,6 +290,35 @@ async function readRouteAwareGeminiModels(request: FastifyRequest): Promise<Arra
   return allowed;
 }
 
+/**
+ * Group multiplier for the log row.
+ *
+ * The Gemini-native door writes its own log and never priced the request, so the
+ * rate column rendered "-" even when the key's upstream group obviously had a
+ * multiplier. Resolve it from the same source the other surfaces use (persisted
+ * pricing snapshot first, then the per-account group catalog), and keep the
+ * result null when genuinely unknown — the column must not invent "1x".
+ */
+function resolveGeminiLogGroupRate(selected: any): number | null {
+  const siteId = Math.trunc(Number(selected?.site?.id ?? 0));
+  const accountId = Math.trunc(Number(selected?.account?.id ?? 0));
+  if (!(siteId > 0) || !(accountId > 0)) return null;
+  try {
+    const resolution = resolveUpstreamGroupRate({
+      site: { id: siteId },
+      account: { id: accountId },
+      token: {
+        tokenGroup: (selected as { token?: { tokenGroup?: string | null } | null })?.token?.tokenGroup
+          ?? selected?.tokenGroup
+          ?? null,
+      },
+    });
+    return resolution.known ? resolution.rate : null;
+  } catch {
+    return null;
+  }
+}
+
 async function logProxy(
   selected: any,
   modelRequested: string,
@@ -309,6 +339,12 @@ async function logProxy(
 ) {
   try {
     const createdAt = formatUtcSqlDateTime(new Date());
+    // Resolved here rather than at each call site so success, failure, stream and
+    // non-stream rows all carry the multiplier this request billed at.
+    const tokenGroupRate = resolveGeminiLogGroupRate(selected);
+    const tokenGroup = (selected as { token?: { tokenGroup?: string | null } | null }).token?.tokenGroup
+      ?? selected.tokenGroup
+      ?? null;
     const normalizedErrorMessage = composeProxyLogMessage({
       clientKind: clientContext?.clientKind && clientContext.clientKind !== 'generic'
         ? clientContext.clientKind
@@ -340,6 +376,20 @@ async function logProxy(
       completionTokens,
       totalTokens,
       estimatedCost: 0,
+      tokenGroupRate,
+      ...(tokenGroupRate != null
+        ? {
+          billingDetails: {
+            platform: String(selected.site?.platform || '') || undefined,
+            tokenGroupRate: {
+              rate: tokenGroupRate,
+              // Recorded with the request, so the reader labels it as such.
+              source: 'log',
+              groupKey: tokenGroup || '',
+            },
+          },
+        }
+        : {}),
       clientFamily: clientContext?.clientKind || null,
       clientAppId: clientContext?.clientAppId || null,
       clientAppName: clientContext?.clientAppName || null,
@@ -1061,7 +1111,8 @@ export async function geminiProxyRoute(app: FastifyInstance) {
                 0,
                 isStreamAction,
                 firstByteLatencyMs,
-          requestTraceId,);
+                requestTraceId,
+              );
               await safeInsertSurfaceProxyDebugAttempt(debugTrace, {
                 attemptIndex: retryCount,
                 endpoint: isInternalGemini ? 'gemini-internal' : 'gemini-native',
@@ -1165,7 +1216,8 @@ export async function geminiProxyRoute(app: FastifyInstance) {
                 parsedUsage.totalTokens,
                 isStreamAction,
                 firstByteLatencyMs,
-          requestTraceId,);
+                requestTraceId,
+              );
               await safeInsertSurfaceProxyDebugAttempt(debugTrace, {
                 attemptIndex: retryCount,
                 endpoint: isInternalGemini ? 'gemini-internal' : 'gemini-native',
@@ -1228,7 +1280,8 @@ export async function geminiProxyRoute(app: FastifyInstance) {
                 parsedUsage.totalTokens,
                 isStreamAction,
                 firstByteLatencyMs,
-          requestTraceId,);
+                requestTraceId,
+              );
               await safeInsertSurfaceProxyDebugAttempt(debugTrace, {
                 attemptIndex: retryCount,
                 endpoint: isInternalGemini ? 'gemini-internal' : 'gemini-native',

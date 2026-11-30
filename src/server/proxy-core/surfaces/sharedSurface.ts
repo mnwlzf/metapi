@@ -21,6 +21,7 @@ import {
 import { mapUpstreamErrorForClient } from '../../shared/siteProtocolProfile.js';
 import { composeProxyLogMessage, proxyLogFailureLocator } from '../../services/proxyLogMessage.js';
 import { resolveProxyLogBilling } from '../../services/proxyBilling.js';
+import { resolveUpstreamGroupRate } from '../../services/upstreamGroupRateResolver.js';
 import type { DownstreamClientContext } from '../downstreamClientContext.js';
 import { insertProxyLog } from '../../services/proxyLogStore.js';
 import { dispatchRuntimeRequest } from '../../services/runtimeDispatch.js';
@@ -431,6 +432,8 @@ export async function recordSurfaceSuccess(input: {
     usageSource?: 'upstream' | 'self-log' | 'unknown';
     estimatedCost?: number;
     billingDetails?: unknown;
+    /** Group multiplier this request billed at, resolved while caches are warm. */
+    tokenGroupRate?: number | null;
     upstreamPath?: string | null;
   }) => Promise<void>;
   recordDownstreamCost?: (estimatedCost: number) => void;
@@ -494,6 +497,42 @@ export async function recordSurfaceSuccess(input: {
       throw error;
     }
     console.error(input.bestEffortMetrics.errorLabel, error);
+  }
+
+  // Surfaces that cannot price a request (gemini-native records a flat zero)
+  // still want the group multiplier on the log row: the rate column must say
+  // what the request billed at, not "unknown", just because the surface has no
+  // ratio table for that protocol. Resolved here, while the metadata caches are
+  // warm — reading it later is what produced the "-" column. `tokenGroup` is the
+  // third fallback because token rows are not always joined onto the selection.
+  let logTokenGroupRate: number | null = null;
+  let logBillingDetails: unknown = billingDetails;
+  try {
+    const groupRate = resolveUpstreamGroupRate({
+      site: { id: input.selected.site.id },
+      account: { id: input.selected.account.id },
+      token: {
+        tokenGroup: (input.selected as { token?: { tokenGroup?: string | null } | null }).token?.tokenGroup
+          ?? input.selected.tokenGroup
+          ?? null,
+      },
+    });
+    if (groupRate.known) {
+      logTokenGroupRate = groupRate.rate;
+      const existing = (billingDetails && typeof billingDetails === 'object')
+        ? billingDetails as Record<string, unknown>
+        : {};
+      logBillingDetails = {
+        ...existing,
+        tokenGroupRate: {
+          rate: groupRate.rate,
+          source: groupRate.source,
+          groupKey: groupRate.groupKey,
+        },
+      };
+    }
+  } catch {
+    // The rate is decoration on top of the log row; never fail a request for it.
   }
 
   tokenRouter.recordSuccess(
@@ -568,14 +607,15 @@ export async function recordSurfaceSuccess(input: {
     totalTokens: logTokens.totalTokens,
     usageSource: resolvedUsage.usageSource,
     estimatedCost,
-    billingDetails,
+    billingDetails: logBillingDetails,
+    tokenGroupRate: logTokenGroupRate,
     upstreamPath: input.upstreamPath,
   });
 
   return {
     resolvedUsage,
     estimatedCost,
-    billingDetails,
+    billingDetails: logBillingDetails,
   };
 }
 
