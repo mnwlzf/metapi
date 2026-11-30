@@ -36,7 +36,8 @@ import {
 } from '../../transformers/gemini/generate-content/cliBridge.js';
 import { dispatchRuntimeRequest } from '../../services/runtimeDispatch.js';
 import { detectDownstreamClientContext, type DownstreamClientContext } from '../downstreamClientContext.js';
-import { insertProxyLog } from '../../services/proxyLogStore.js';
+import { insertProxyLog, readProxyLogBillingGroupRate } from '../../services/proxyLogStore.js';
+import { resolveProxyLogBilling } from '../../services/proxyBilling.js';
 import { summarizeConversationFileInputsInOpenAiBody } from '../capabilities/conversationFileCapabilities.js';
 import { getRuntimeResponseReader, readRuntimeResponseText } from '../executors/types.js';
 import { relayOpenAiChatSseToGeminiSse } from '../runtime/geminiCompatSseStream.js';
@@ -339,12 +340,76 @@ async function logProxy(
 ) {
   try {
     const createdAt = formatUtcSqlDateTime(new Date());
-    // Resolved here rather than at each call site so success, failure, stream and
-    // non-stream rows all carry the multiplier this request billed at.
-    const tokenGroupRate = resolveGeminiLogGroupRate(selected);
     const tokenGroup = (selected as { token?: { tokenGroup?: string | null } | null }).token?.tokenGroup
       ?? selected.tokenGroup
       ?? null;
+    // Price the request through the same resolver the OpenAI-compatible surfaces
+    // use. Two reasons: the row's spend must be real rather than a flat zero, and
+    // the group multiplier is only resolvable once that pricing pass has loaded
+    // the account metadata — which is why a cold Gemini-native process recorded a
+    // rate for streaming requests (warmed elsewhere) but not for non-streaming
+    // ones (nothing else touched the account before the log was written).
+    let estimatedCost = 0;
+    let billingDetails: unknown;
+    let tokenGroupRate: number | null = null;
+    try {
+      const billingInput = {
+        site: {
+          id: selected.site.id,
+          url: selected.site.url,
+          platform: selected.site.platform,
+          apiKey: selected.site.apiKey ?? null,
+        },
+        account: {
+          id: selected.account.id,
+          accessToken: selected.account.accessToken ?? null,
+          apiToken: selected.account.apiToken ?? null,
+        },
+        modelName: selected.actualModel || modelRequested,
+        // The Gemini-native parser reports total/prompt/completion only; cache
+        // splits are not threaded through this surface yet.
+        parsedUsage: {
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+          promptTokensIncludeCache: null,
+        },
+        resolvedUsage: {
+          promptTokens,
+          completionTokens,
+          totalTokens,
+          recoveredFromSelfLog: false,
+          estimatedCostFromQuota: 0,
+          selfLogBillingMeta: null,
+        },
+        tokenGroup,
+      };
+      // Unlike the chat path, some callers of logProxy run before the reply is
+      // sent, so a cold upstream-pricing fetch must not sit on the response.
+      // Bound it: past the deadline the row keeps the (in-memory) group-catalog
+      // rate only, and a later request with a warm cache records the spend.
+      const GEMINI_BILLING_BUDGET_MS = 800;
+      const billing = await Promise.race([
+        resolveProxyLogBilling(billingInput),
+        new Promise<null>((resolve) => {
+          const timer = setTimeout(() => resolve(null), GEMINI_BILLING_BUDGET_MS);
+          if (typeof timer === 'object' && timer && typeof (timer as { unref?: () => void }).unref === 'function') {
+            (timer as { unref: () => void }).unref();
+          }
+        }),
+      ]);
+      if (billing) {
+        estimatedCost = billing.estimatedCost;
+        billingDetails = billing.billingDetails ?? undefined;
+        tokenGroupRate = readProxyLogBillingGroupRate(billing.billingDetails)?.rate ?? null;
+      }
+    } catch {
+      // Billing must never fail a served request; the rate fallback below still
+      // tries the (cheaper) group catalog.
+    }
+    if (tokenGroupRate === null) tokenGroupRate = resolveGeminiLogGroupRate(selected);
     const normalizedErrorMessage = composeProxyLogMessage({
       clientKind: clientContext?.clientKind && clientContext.clientKind !== 'generic'
         ? clientContext.clientKind
@@ -375,21 +440,23 @@ async function logProxy(
       promptTokens,
       completionTokens,
       totalTokens,
-      estimatedCost: 0,
+      estimatedCost,
       tokenGroupRate,
-      ...(tokenGroupRate != null
-        ? {
-          billingDetails: {
-            platform: String(selected.site?.platform || '') || undefined,
-            tokenGroupRate: {
-              rate: tokenGroupRate,
-              // Recorded with the request, so the reader labels it as such.
-              source: 'log',
-              groupKey: tokenGroup || '',
+      ...(billingDetails != null
+        ? { billingDetails }
+        : tokenGroupRate != null
+          ? {
+            billingDetails: {
+              platform: String(selected.site?.platform || '') || undefined,
+              tokenGroupRate: {
+                rate: tokenGroupRate,
+                // Recorded with the request, so the reader labels it as such.
+                source: 'log',
+                groupKey: tokenGroup || '',
+              },
             },
-          },
-        }
-        : {}),
+          }
+          : {}),
       clientFamily: clientContext?.clientKind || null,
       clientAppId: clientContext?.clientAppId || null,
       clientAppName: clientContext?.clientAppName || null,

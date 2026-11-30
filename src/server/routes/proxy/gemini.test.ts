@@ -17,6 +17,7 @@ const recordFailureMock = vi.fn();
 const explainSelectionMock = vi.fn();
 const getAvailableModelsMock = vi.fn();
 const resolveUpstreamGroupRateMock = vi.fn();
+const resolveProxyLogBillingMock = vi.fn();
 const invalidateTokenRouterCacheMock = vi.fn();
 const authorizeDownstreamTokenMock = vi.fn();
 const consumeManagedKeyRequestMock = vi.fn();
@@ -69,6 +70,10 @@ vi.mock('../../services/modelService.js', () => ({
 
 vi.mock('../../services/upstreamGroupRateResolver.js', () => ({
   resolveUpstreamGroupRate: (...args: unknown[]) => resolveUpstreamGroupRateMock(...args),
+}));
+
+vi.mock('../../services/proxyBilling.js', () => ({
+  resolveProxyLogBilling: (...args: unknown[]) => resolveProxyLogBillingMock(...args),
 }));
 
 vi.mock('../../services/tokenRouter.js', () => ({
@@ -212,6 +217,8 @@ describe('gemini native proxy routes', () => {
     resolveUpstreamGroupRateMock.mockReset();
     // Unknown by default: the log row must not invent a multiplier.
     resolveUpstreamGroupRateMock.mockReturnValue({ known: false, rate: null, source: null, groupKey: 'default' });
+    resolveProxyLogBillingMock.mockReset();
+    resolveProxyLogBillingMock.mockResolvedValue({ estimatedCost: 0, billingDetails: null });
     authorizeDownstreamTokenMock.mockReset();
     consumeManagedKeyRequestMock.mockReset();
     isModelAllowedByPolicyOrAllowedRoutesMock.mockReset();
@@ -1199,10 +1206,68 @@ describe('gemini native proxy routes', () => {
     }));
   });
 
-  it('records the group multiplier on the Gemini log row', async () => {
-    // Regression: the gemini-native door never priced the request, so it also
-    // never snapshotted the group rate — the usage list showed "-" in the rate
-    // column for Gemini traffic even though the key's group had a multiplier.
+  it('records the priced amount and the catalog rate on the Gemini log row', async () => {
+    // Regression: the gemini-native door never priced the request, so rows
+    // carried estimatedCost 0 and no group rate — the usage list showed "-" in
+    // the rate column even though the key's group had a multiplier.
+    resolveProxyLogBillingMock.mockResolvedValue({
+      estimatedCost: 0.42,
+      billingDetails: {
+        platform: 'openai',
+        tokenGroupRate: { rate: 0.12, source: 'catalog', groupKey: '1' },
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({
+      candidates: [
+        {
+          content: {
+            parts: [{ text: 'hello from gemini' }],
+            role: 'model',
+          },
+          finishReason: 'STOP',
+        },
+      ],
+      usageMetadata: {
+        promptTokenCount: 10,
+        candidatesTokenCount: 5,
+        totalTokenCount: 15,
+      },
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1beta/models/gemini-2.5-flash:generateContent',
+      headers: {
+        'x-goog-api-key': 'sk-managed-gemini',
+      },
+      payload: {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'hello' }],
+          },
+        ],
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(resolveProxyLogBillingMock).toHaveBeenCalledWith(expect.objectContaining({
+      site: expect.objectContaining({ id: 44 }),
+      account: expect.objectContaining({ id: 33 }),
+      tokenGroup: null,
+    }));
+    expect(dbInsertValuesMock).toHaveBeenCalledWith(expect.objectContaining({
+      estimatedCost: 0.42,
+      tokenGroupRate: 0.12,
+      billingDetails: expect.stringContaining('"rate":0.12'),
+    }));
+  });
+
+  it('falls back to the group catalog when pricing has no rate for the model', async () => {
+    resolveProxyLogBillingMock.mockResolvedValue({ estimatedCost: 0, billingDetails: null });
     resolveUpstreamGroupRateMock.mockReturnValue({
       known: true,
       rate: 0.12,
