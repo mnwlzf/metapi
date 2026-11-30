@@ -45,6 +45,7 @@ export type ProxyLogInsertInput = {
    * billing do not have to thread it through.
    */
   tokenGroupRate?: number | null;
+  downstreamRateRangeSnapshot?: { minimum: number | null; maximum: number | null } | null;
   estimatedCost?: number | null;
   billingDetails?: unknown;
   clientFamily?: string | null;
@@ -73,6 +74,7 @@ function buildProxyLogCoreSelectFields() {
     promptTokens: schema.proxyLogs.promptTokens,
     completionTokens: schema.proxyLogs.completionTokens,
     totalTokens: schema.proxyLogs.totalTokens,
+    downstreamRateRangeSnapshot: schema.proxyLogs.downstreamRateRangeSnapshot,
     estimatedCost: schema.proxyLogs.estimatedCost,
     errorMessage: schema.proxyLogs.errorMessage,
     retryCount: schema.proxyLogs.retryCount,
@@ -589,6 +591,21 @@ export async function insertProxyLog(input: ProxyLogInsertInput): Promise<void> 
   const tokenGroupRate = input.tokenGroupRate
     ?? readProxyLogBillingGroupRate(input.billingDetails)?.rate
     ?? null;
+  let downstreamRateRangeSnapshot = input.downstreamRateRangeSnapshot ?? null;
+  if (downstreamRateRangeSnapshot === null && input.downstreamApiKeyId != null
+    && typeof db.select === 'function' && schema.downstreamApiKeys) {
+    try {
+      const keyRange = await db.select({
+        minimum: schema.downstreamApiKeys.minUpstreamRate,
+        maximum: schema.downstreamApiKeys.maxUpstreamRate,
+      }).from(schema.downstreamApiKeys)
+        .where(eq(schema.downstreamApiKeys.id, input.downstreamApiKeyId))
+        .get();
+      if (keyRange) downstreamRateRangeSnapshot = { minimum: keyRange.minimum ?? null, maximum: keyRange.maximum ?? null };
+    } catch {
+      // A range snapshot must never prevent the proxy request from being logged.
+    }
+  }
   // Reasoning effort: an explicit value wins, otherwise use whatever the proxy
   // router captured for this request (chat: reasoning_effort, responses:
   // reasoning.effort).
@@ -653,6 +670,9 @@ export async function insertProxyLog(input: ProxyLogInsertInput): Promise<void> 
       ...(allowReasoningEffort ? { reasoningEffort } : {}),
       ...(allowResponseModel ? { responseModel } : {}),
       ...(allowTokenGroupRate ? { tokenGroupRate } : {}),
+      ...(downstreamRateRangeSnapshot !== null
+        ? { downstreamRateRangeSnapshot: JSON.stringify(downstreamRateRangeSnapshot) }
+        : {}),
       ...(allowDownstreamApiKeyId ? { downstreamApiKeyId: input.downstreamApiKeyId } : {}),
       ...(allowClientFields
         ? {

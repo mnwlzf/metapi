@@ -199,6 +199,38 @@ describe('downstream api keys routes', () => {
     expect((clearRes.json() as { item: { maxUpstreamRate: number | null } }).item.maxUpstreamRate).toBeNull();
   });
 
+  it('freezes existing proxy log ranges before a key range is changed', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/api/downstream-keys',
+      payload: {
+        name: 'snapshot-key',
+        key: 'sk-snapshot-key-001',
+        minUpstreamRate: 0.1,
+        maxUpstreamRate: 0.26,
+      },
+    });
+    expect(createRes.statusCode).toBe(200);
+    const keyId = (createRes.json() as { item: { id: number } }).item.id;
+    const logInsert = await db.insert(schema.proxyLogs).values({
+      downstreamApiKeyId: keyId,
+      modelRequested: 'gpt-5',
+      status: 'success',
+    }).run();
+
+    const updateRes = await app.inject({
+      method: 'PUT',
+      url: `/api/downstream-keys/${keyId}`,
+      payload: { minUpstreamRate: 0.11 },
+    });
+    expect(updateRes.statusCode).toBe(200);
+
+    const log = await db.select().from(schema.proxyLogs)
+      .where(eq(schema.proxyLogs.id, Number(logInsert.lastInsertRowid)))
+      .get();
+    expect(log?.downstreamRateRangeSnapshot).toBe(JSON.stringify({ minimum: 0.1, maximum: 0.26 }));
+  });
+
   it('clears nullable editor fields when updating a downstream api key', async () => {
     const createRes = await app.inject({
       method: 'POST',

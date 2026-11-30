@@ -1911,6 +1911,7 @@ async function importAccountsSection(section: AccountsBackupSection): Promise<vo
         cacheReadTokens: row.cacheReadTokens ?? null,
         cacheCreationTokens: row.cacheCreationTokens ?? null,
         reasoningEffort: row.reasoningEffort ?? null,
+        downstreamRateRangeSnapshot: row.downstreamRateRangeSnapshot ?? null,
         estimatedCost: row.estimatedCost ?? null,
         billingDetails: row.billingDetails ?? null,
         clientFamily: row.clientFamily ?? null,

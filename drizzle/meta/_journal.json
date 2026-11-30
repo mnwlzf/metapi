@@ -386,6 +386,13 @@
       "when": 1795792700628,
       "tag": "0055_downstream_api_key_min_upstream_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "6",
+      "when": 1795796500000,
+      "tag": "0056_proxy_logs_downstream_rate_range_snapshot",
+      "breakpoints": true
     }
   ]
 }

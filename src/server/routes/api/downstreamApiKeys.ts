@@ -1,5 +1,5 @@
 import { FastifyInstance } from 'fastify';
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { db, hasProxyLogDownstreamApiKeyIdColumn, runtimeDbDialect, schema } from '../../db/index.js';
 import { insertAndGetById } from '../../db/insertHelpers.js';
 import {
@@ -675,6 +675,20 @@ export async function downstreamApiKeysRoutes(app: FastifyInstance) {
 
     const nowIso = new Date().toISOString();
     try {
+      const rateRangeChanged = existingView.minUpstreamRate !== normalized.minUpstreamRate
+        || existingView.maxUpstreamRate !== normalized.maxUpstreamRate;
+      if (rateRangeChanged) {
+        const previousRangeSnapshot = JSON.stringify({
+          minimum: existingView.minUpstreamRate,
+          maximum: existingView.maxUpstreamRate,
+        });
+        await db.update(schema.proxyLogs).set({
+          downstreamRateRangeSnapshot: previousRangeSnapshot,
+        }).where(and(
+          eq(schema.proxyLogs.downstreamApiKeyId, id),
+          isNull(schema.proxyLogs.downstreamRateRangeSnapshot),
+        )).run();
+      }
       await db.update(schema.downstreamApiKeys).set({
         name: normalized.name,
         key: normalized.key,

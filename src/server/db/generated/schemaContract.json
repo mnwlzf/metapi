@@ -1445,6 +1445,12 @@
           "notNull": false,
           "defaultValue": null,
           "primaryKey": false
+        },
+        "downstream_rate_range_snapshot": {
+          "logicalType": "json",
+          "notNull": false,
+          "defaultValue": null,
+          "primaryKey": false
         }
       }
     },

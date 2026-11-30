@@ -338,6 +338,9 @@ export const proxyLogs = sqliteTable('proxy_logs', {
   // relabels a request made at 0.01x with today's 0.20x. Null means the
   // multiplier was genuinely unknown when the row was written; never 1x.
   tokenGroupRate: real('token_group_rate'),
+  // Request-time downstream key rate bounds. Null means this row predates
+  // range snapshots; a JSON object with null bounds means the key was unbounded.
+  downstreamRateRangeSnapshot: text('downstream_rate_range_snapshot'),
   estimatedCost: real('estimated_cost'),
   billingDetails: text('billing_details'),
   clientFamily: text('client_family'),

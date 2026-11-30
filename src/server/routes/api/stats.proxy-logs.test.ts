@@ -4,6 +4,7 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdtempSync } from 'node:fs';
+import { eq } from 'drizzle-orm';
 import { formatUtcSqlDateTime } from '../../services/localTimeService.js';
 
 // --------------------------------------------------------------- writeHead probe
@@ -1182,6 +1183,7 @@ describe('stats proxy logs routes', () => {
         accountId: account.id,
         tokenId: token.id,
         downstreamApiKeyId: downstreamKey.id,
+        downstreamRateRangeSnapshot: JSON.stringify({ minimum: 0.1, maximum: 0.26 }),
         modelRequested: 'deepseek-v4.1-flash',
         modelActual: 'deepseek-v4.1-flash',
         status: 'success',
@@ -1200,6 +1202,10 @@ describe('stats proxy logs routes', () => {
       .run();
 
     const logId = Number(inserted.lastInsertRowid || 0);
+    await db.update(schema.downstreamApiKeys)
+      .set({ minUpstreamRate: 0.11 })
+      .where(eq(schema.downstreamApiKeys.id, downstreamKey.id))
+      .run();
     const listResponse = await app.inject({ method: 'GET', url: '/api/stats/proxy-logs' });
     const detailResponse = await app.inject({ method: 'GET', url: `/api/stats/proxy-logs/${logId}` });
 
@@ -1213,7 +1219,7 @@ describe('stats proxy logs routes', () => {
     expect(listItem.tokenGroupRate).toBe(0.12);
     expect(listItem.tokenGroupRateSource).toBe('log');
     expect(listItem.downstreamKeyMinUpstreamRate).toBe(0.1);
-    expect(listItem.downstreamKeyMaxUpstreamRate).toBe(0.3);
+    expect(listItem.downstreamKeyMaxUpstreamRate).toBe(0.26);
     // The list only reads the snapshot out of `billing_details`; the full
     // payload stays detail-only.
     expect(listItem.billingDetails).toBeUndefined();
@@ -1221,6 +1227,8 @@ describe('stats proxy logs routes', () => {
     const detailBody = detailResponse.json() as Record<string, unknown>;
     expect(detailBody.tokenGroupRate).toBe(0.12);
     expect(detailBody.tokenGroupRateSource).toBe('log');
+    expect(detailBody.downstreamKeyMinUpstreamRate).toBe(0.1);
+    expect(detailBody.downstreamKeyMaxUpstreamRate).toBe(0.26);
     expect(detailBody.billingDetails).toMatchObject({
       basis: 'upstream-quota',
       computedTotalCost: 0.000221,

@@ -321,6 +321,28 @@ function mapProxyLogRow(
   if (accountId && tokenGroupRate === null) {
     requestUpstreamGroupRateReadWarmup(accountId);
   }
+  let requestRateRange: { minimum: number | null; maximum: number | null } | null = null;
+  const rawRateRangeSnapshot = row.proxy_logs.downstreamRateRangeSnapshot;
+  if (typeof rawRateRangeSnapshot === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(rawRateRangeSnapshot);
+      if (parsed && typeof parsed === 'object') {
+        const candidate = parsed as { minimum?: unknown; maximum?: unknown };
+        const validBound = (value: unknown) => value === null || (typeof value === 'number' && Number.isFinite(value));
+        if (validBound(candidate.minimum) && validBound(candidate.maximum)) {
+          requestRateRange = { minimum: candidate.minimum as number | null, maximum: candidate.maximum as number | null };
+        }
+      }
+    } catch {
+      requestRateRange = null;
+    }
+  } else if (rawRateRangeSnapshot && typeof rawRateRangeSnapshot === 'object') {
+    const candidate = rawRateRangeSnapshot as { minimum?: unknown; maximum?: unknown };
+    const validBound = (value: unknown) => value === null || (typeof value === 'number' && Number.isFinite(value));
+    if (validBound(candidate.minimum) && validBound(candidate.maximum)) {
+      requestRateRange = { minimum: candidate.minimum as number | null, maximum: candidate.maximum as number | null };
+    }
+  }
   const mapped: Record<string, unknown> = {
     ...row.proxy_logs,
     isStream:
@@ -346,14 +368,19 @@ function mapProxyLogRow(
     downstreamKeyId: row.downstream_api_keys?.id || null,
     downstreamKeyName: row.downstream_api_keys?.name || null,
     downstreamKeyGroupName: row.downstream_api_keys?.groupName || null,
-    downstreamKeyMinUpstreamRate: typeof row.downstream_api_keys?.minUpstreamRate === 'number'
-      ? row.downstream_api_keys.minUpstreamRate
+    downstreamKeyMinUpstreamRate: requestRateRange
+      ? requestRateRange.minimum
+      : typeof row.downstream_api_keys?.minUpstreamRate === 'number'
+        ? row.downstream_api_keys.minUpstreamRate
       : null,
-    downstreamKeyMaxUpstreamRate: typeof row.downstream_api_keys?.maxUpstreamRate === 'number'
-      ? row.downstream_api_keys.maxUpstreamRate
+    downstreamKeyMaxUpstreamRate: requestRateRange
+      ? requestRateRange.maximum
+      : typeof row.downstream_api_keys?.maxUpstreamRate === 'number'
+        ? row.downstream_api_keys.maxUpstreamRate
       : null,
     downstreamKeyTags: parseDownstreamKeyTags(row.downstream_api_keys?.tags),
   };
+  delete mapped.downstreamRateRangeSnapshot;
   if (options?.includeBillingDetails) {
     mapped.billingDetails = parseProxyLogBillingDetails(row.proxy_logs.billingDetails);
   } else {

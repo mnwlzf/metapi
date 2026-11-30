@@ -49,6 +49,7 @@ const {
     reasoningEffort: 'reasoning_effort',
     responseModel: 'response_model',
     tokenGroupRate: 'token_group_rate',
+    downstreamRateRangeSnapshot: 'downstream_rate_range_snapshot',
     estimatedCost: 'estimated_cost',
     billingDetails: 'billing_details',
     clientFamily: 'client_family',
@@ -322,6 +323,19 @@ describe('proxyLogStore', () => {
     });
 
     expect(dbInsertValuesMock.mock.calls[0][0]).toMatchObject({ tokenGroupRate: 0.01 });
+  });
+
+  it('persists the downstream rate range snapshot with the proxy log', async () => {
+    dbInsertRunMock.mockResolvedValue(undefined);
+
+    await insertProxyLog({
+      modelRequested: 'gpt-5',
+      downstreamRateRangeSnapshot: { minimum: 0.1, maximum: 0.26 },
+    });
+
+    expect(dbInsertValuesMock.mock.calls[0][0]).toMatchObject({
+      downstreamRateRangeSnapshot: JSON.stringify({ minimum: 0.1, maximum: 0.26 }),
+    });
   });
 
   it('lets an explicit group rate win over the billing payload copy', async () => {

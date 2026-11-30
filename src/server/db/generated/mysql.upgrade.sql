@@ -1,1 +1,1 @@
-ALTER TABLE `downstream_api_keys` ADD COLUMN `min_upstream_rate` DOUBLE;
+ALTER TABLE `proxy_logs` ADD COLUMN `downstream_rate_range_snapshot` JSON;
