@@ -229,55 +229,67 @@ export default function ProbePlan() {
             pendingCount={models.reduce((sum, model) => sum + model.pendingVerificationCount, 0)}
             onRefresh={async () => { await planQuery.refetch(); }}
           />}
-          <div className="probe-plan-summary" aria-label={tr('模型探测概览')}>
-            <SummaryMetric label={tr('模型总数')} value={models.length} />
-            <SummaryMetric label={tr('自动调度')} value={tabCounts.probeable - customCount} />
-            <SummaryMetric label={tr('手动覆盖')} value={customCount} accent={customCount > 0} />
-            <SummaryMetric label={tr('图片模型')} value={typeCounts.image || 0} />
-            <SummaryMetric label={tr('向量与重排')} value={(typeCounts.embedding || 0) + (typeCounts.rerank || 0)} />
-          </div>
-
-          <div className="probe-plan-policy">
-            <span className="probe-plan-policy-mark" aria-hidden="true">i</span>
-            <span>{tr('自动频率根据近 7 天请求量调整；图片、视频及其他非文本模型默认每 72 小时探测。选择具体间隔可覆盖自动建议，选择自动可恢复。')}</span>
-          </div>
-
-          <div className="probe-plan-controls">
-            <div className="probe-plan-status-tabs" role="tablist" aria-label={tr('按模型状态筛选')}>
-              <StatusTab active={planTab === 'probeable'} onClick={() => setPlanTab('probeable')} label={tr('探测计划')} count={tabCounts.probeable} />
-              <StatusTab active={planTab === 'pending-verification'} onClick={() => { setPlanTab('pending-verification'); setTypeFilter('all'); }} label={tr('待首次验证')} count={pendingModels.length} />
-              <StatusTab active={planTab === 'manual-disabled'} onClick={() => setPlanTab('manual-disabled')} label={tr('手动禁用')} count={tabCounts['manual-disabled']} />
-              <StatusTab active={planTab === 'policy-disabled'} onClick={() => setPlanTab('policy-disabled')} label={tr('策略禁用')} count={tabCounts['policy-disabled']} />
+          {/* One toolbar instead of five stacked blocks: the overview numbers fold
+              into the tab row, the two tab rows merge into one, and the rule text
+              moves behind a disclosure so the table is not pushed off screen. */}
+          <div className="probe-plan-toolbar">
+            <div className="probe-plan-toolbar-head">
+              <div className="probe-plan-status-tabs" role="tablist" aria-label={tr('按模型状态筛选')}>
+                <StatusTab active={planTab === 'probeable'} onClick={() => setPlanTab('probeable')} label={tr('探测计划')} count={tabCounts.probeable} />
+                <StatusTab active={planTab === 'pending-verification'} onClick={() => { setPlanTab('pending-verification'); setTypeFilter('all'); }} label={tr('待首次验证')} count={pendingModels.length} />
+                <StatusTab active={planTab === 'manual-disabled'} onClick={() => setPlanTab('manual-disabled')} label={tr('手动禁用')} count={tabCounts['manual-disabled']} />
+                <StatusTab active={planTab === 'policy-disabled'} onClick={() => setPlanTab('policy-disabled')} label={tr('策略禁用')} count={tabCounts['policy-disabled']} />
+              </div>
+              <div className="probe-plan-stats">
+                <span><strong>{models.length.toLocaleString()}</strong> {tr('个模型')}</span>
+                <span>{tr('自动调度')} <strong>{Math.max(tabCounts.probeable - customCount, 0).toLocaleString()}</strong></span>
+                <span className={customCount > 0 ? 'is-accent' : undefined}>{tr('手动覆盖')} <strong>{customCount.toLocaleString()}</strong></span>
+              </div>
             </div>
-            {planTab === 'pending-verification' && <div className="probe-plan-policy">{tr('此处仅验证尚未确认的 Key × 模型；已有可用 Key 继续参与路由。首次验证独立于下方常规复测频率，失败后按常规计划复测。')}</div>}
+
+            <div className="probe-plan-filters">
+              <label className="probe-plan-search">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path strokeLinecap="round" d="m16 16 4.2 4.2" /></svg>
+                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tr('搜索模型名称')} aria-label={tr('搜索模型名称')} />
+              </label>
+              <label className="probe-plan-select">
+                <span>{tr('类型')}</span>
+                <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as typeof typeFilter)} aria-label={tr('按模型类型筛选')}>
+                  <option value="all">{tr('全部')} ({tabModels.length})</option>
+                  {TYPE_ORDER.filter((type) => (typeCounts[type] || 0) > 0).map((type) => (
+                    <option key={type} value={type}>{TYPE_LABELS[type]} ({typeCounts[type] || 0})</option>
+                  ))}
+                </select>
+              </label>
+              {planTab === 'probeable' && (
+                <label className="probe-plan-select">
+                  <span>{tr('频率设置')}</span>
+                  <select value={overrideFilter} onChange={(event) => setOverrideFilter(event.target.value as typeof overrideFilter)} aria-label={tr('按频率设置筛选')}>
+                    <option value="all">{tr('全部模型')}</option>
+                    <option value="automatic">{tr('自动调度')}</option>
+                    <option value="custom">{tr('手动覆盖')}</option>
+                  </select>
+                </label>
+              )}
+              <div className="probe-plan-result-count">{tr('显示')} <strong>{filteredModels.length}</strong> / {tabModels.length}</div>
+            </div>
+
+            {planTab === 'pending-verification' && (
+              <div className="probe-plan-hint">{tr('此处仅验证尚未确认的 Key × 模型；已有可用 Key 继续参与路由。首次验证独立于常规复测频率，失败后按常规计划复测。')}</div>
+            )}
             {!isProbeView && (
-              <div className={`probe-plan-status-note is-${planTab}`}>
+              <div className={`probe-plan-hint is-${planTab}`}>
                 {planTab === 'manual-disabled'
                   ? tr('这些模型的所有 Key 都已手动禁用，因此不会参与探测或路由。')
                   : tr('这些模型当前没有可探测的 Key，包含策略排除，也可能包含手动禁用。')}
               </div>
             )}
-            <div className="probe-plan-type-tabs" role="group" aria-label={tr('按模型类型筛选')}>
-              <FilterTab active={typeFilter === 'all'} onClick={() => setTypeFilter('all')} label={tr('全部')} count={tabModels.length} />
-              {TYPE_ORDER.filter((type) => (typeCounts[type] || 0) > 0).map((type) => (
-                <FilterTab key={type} active={typeFilter === type} onClick={() => setTypeFilter(type)} label={TYPE_LABELS[type]} count={typeCounts[type] || 0} />
-              ))}
-            </div>
-            <div className="probe-plan-filter-row">
-              <label className="probe-plan-search">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.3" /><path strokeLinecap="round" d="m16 16 4.2 4.2" /></svg>
-                <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={tr('搜索模型名称')} aria-label={tr('搜索模型名称')} />
-              </label>
-              {planTab === 'probeable' && <label className="probe-plan-override-filter">
-                <span>{tr('频率设置')}</span>
-                <select value={overrideFilter} onChange={(event) => setOverrideFilter(event.target.value as typeof overrideFilter)} aria-label={tr('按频率设置筛选')}>
-                  <option value="all">{tr('全部模型')}</option>
-                  <option value="automatic">{tr('自动调度')}</option>
-                  <option value="custom">{tr('手动覆盖')}</option>
-                </select>
-              </label>}
-              <div className="probe-plan-result-count">{tr('显示')} <strong>{filteredModels.length}</strong> / {tabModels.length}</div>
-            </div>
+            {isProbeView && (
+              <details className="probe-plan-policy-details">
+                <summary>{tr('频率与探测规则')}</summary>
+                <p>{tr('自动频率根据近 7 天请求量调整；图片、视频及其他非文本模型默认每 72 小时探测。选择具体间隔可覆盖自动建议，选择自动可恢复。')}</p>
+              </details>
+            )}
           </div>
         </>
       )}
@@ -358,23 +370,6 @@ export default function ProbePlan() {
         </div>
       )}
     </ListPage>
-  );
-}
-
-function SummaryMetric({ label, value, accent = false }: { label: string; value: number; accent?: boolean }) {
-  return (
-    <div className="probe-plan-metric">
-      <span className="probe-plan-metric-value" data-accent={accent || undefined}>{value.toLocaleString()}</span>
-      <span className="probe-plan-metric-label">{label}</span>
-    </div>
-  );
-}
-
-function FilterTab({ active, label, count, onClick }: { active: boolean; label: string; count: number; onClick: () => void }) {
-  return (
-    <button type="button" aria-pressed={active} className={`probe-plan-tab${active ? ' is-active' : ''}`} onClick={onClick}>
-      <span>{label}</span><span className="probe-plan-tab-count">{count}</span>
-    </button>
   );
 }
 

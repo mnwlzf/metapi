@@ -49,9 +49,11 @@ export default function FirstVerificationPanel({ data, pendingCount, onRefresh }
       <details className="first-verification-settings"><summary>{tr('调整首次验证设置')}</summary>
         <SettingsForm key={JSON.stringify(settings)} settings={settings} onRefresh={onRefresh} />
       </details>
-      <p className="first-verification-note">{tr('费用保护依据探测日志中的已记录费用，并非上游账单硬限额；未知费用及正在执行的验证可能造成超额。验证数按 Key × 模型计，一次验证可能尝试多个接口。')}
-        {budget.unknownCostCount > 0 && ` ${budget.unknownCostCount} ${tr('条记录费用未知。')}`}
-      </p>
+      <details className="first-verification-settings">
+        <summary>{tr('费用保护说明')}</summary>
+        <p className="first-verification-note">{tr('费用保护依据探测日志中的已记录费用，并非上游账单硬限额；未知费用及正在执行的验证可能造成超额。验证数按 Key × 模型计，一次验证可能尝试多个接口。')}
+          {budget.unknownCostCount > 0 && ` ${budget.unknownCostCount} ${tr('条记录费用未知。')}`}</p>
+      </details>
     </section>
   );
 }
