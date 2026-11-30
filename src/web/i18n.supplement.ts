@@ -1346,6 +1346,7 @@ export const zhToEnSupplemental: Record<string, string> = {
   '可访问模型预览': 'Reachable models preview',
   '可访问模型': 'Reachable models',
   '查看明细': 'View details',
+  '冷却、熔断等临时状态只作为提示，不影响可达判定。': 'Transient states such as cooling down or breaker avoidance are shown as hints only; they do not change reachability.',
   '最近一批': 'Latest batch',
   '已处理': 'Processed',
   '每批': 'Per batch',

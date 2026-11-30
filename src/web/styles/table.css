@@ -1192,8 +1192,8 @@ body.site-drag-active * {
    Editing a condition and reading its effect should never need a scroll. */
 .downstream-key-advanced-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 14px;
   align-items: start;
 }
 
@@ -1205,7 +1205,195 @@ body.site-drag-active * {
 }
 
 .downstream-key-access-panel {
-  max-height: min(58vh, 520px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(64vh, 620px);
+  padding: 12px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card);
+}
+
+.downstream-key-access-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.downstream-key-access-loading {
+  flex: none;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.downstream-key-access-error {
+  font-size: 12px;
+  color: var(--color-danger);
+}
+
+.downstream-key-access-counts {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.downstream-key-access-counts strong {
+  font-size: 16px;
+  line-height: 1.2;
+  color: var(--color-success);
+  font-variant-numeric: tabular-nums;
+}
+
+.downstream-key-access-counts-blocked {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.downstream-key-access-counts em {
+  flex-basis: 100%;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--color-warning);
+}
+
+.downstream-key-access-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.downstream-key-access-reasons span {
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  color: var(--color-text-secondary);
+}
+
+.downstream-key-access-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.downstream-key-access-filters button {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.downstream-key-access-filters button[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  color: var(--color-primary);
+}
+
+.downstream-key-access-list {
+  flex: 1 1 auto;
+  min-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.downstream-key-access-empty {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.downstream-key-access-row {
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-card);
+}
+
+.downstream-key-access-row.is-blocked {
+  background: var(--color-bg-inset);
+}
+
+.downstream-key-access-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.downstream-key-access-row.is-blocked .downstream-key-access-dot {
+  background: var(--color-text-muted);
+}
+
+.downstream-key-access-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.downstream-key-access-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Names are long and carry the group hint; wrap instead of ellipsising so the
+   operator can actually tell two models apart. */
+.downstream-key-access-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  word-break: break-all;
+}
+
+.downstream-key-access-badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.downstream-key-access-meta {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+  word-break: break-word;
+}
+
+.downstream-key-access-warn {
+  display: block;
+  color: var(--color-warning);
+}
+
+.downstream-key-access-hint {
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border-light);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
 }
 
 /* Only phones need the jump-to-details summary; on wide screens the panel is
@@ -1260,6 +1448,10 @@ body.site-drag-active * {
 
   .downstream-key-access-panel {
     max-height: none;
+  }
+
+  .downstream-key-access-list {
+    max-height: 320px;
   }
 
   .downstream-key-preview-summary {

@@ -292,6 +292,9 @@ export default function DownstreamKeyEditorModal({
     result: DownstreamAccessPreviewResponse | null;
   }>({ loading: false, error: null, result: null });
   const [accessPreviewSearch, setAccessPreviewSearch] = useState('');
+  // `all` keeps the two verdicts in one list (reachable first); the chips let the
+  // operator jump straight to "why is this model not usable".
+  const [accessPreviewFilter, setAccessPreviewFilter] = useState<'all' | 'reachable' | 'blocked'>('all');
   const accessPreviewRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -300,6 +303,8 @@ export default function DownstreamKeyEditorModal({
       setGroupSearch('');
       setSiteSearch('');
       setCredentialSearch('');
+      setAccessPreviewSearch('');
+      setAccessPreviewFilter('all');
       setAdvancedOpen(false);
     }
   }, [open]);
@@ -410,10 +415,18 @@ export default function DownstreamKeyEditorModal({
     const result = accessPreview.result;
     if (!result) return [] as DownstreamAccessPreviewResponse['models'];
     const keyword = accessPreviewSearch.trim().toLowerCase();
-    if (!keyword) return result.models;
-    return result.models.filter((entry) => entry.model.toLowerCase().includes(keyword));
-  }, [accessPreview.result, accessPreviewSearch]);
-  const accessPreviewVisible = accessPreviewModels.slice(0, 120);
+    const filtered = result.models.filter((entry) => (
+      (!keyword || entry.model.toLowerCase().includes(keyword))
+      && (accessPreviewFilter === 'all'
+        || (accessPreviewFilter === 'reachable' ? entry.reachable : !entry.reachable))
+    ));
+    // Reachable first: the server returns models by type then name, which mixes
+    // verdicts and buries the answer behind a scroll.
+    return [...filtered].sort((left, right) => (
+      Number(right.reachable) - Number(left.reachable) || left.model.localeCompare(right.model)
+    ));
+  }, [accessPreview.result, accessPreviewFilter, accessPreviewSearch]);
+  const accessPreviewVisible = accessPreviewModels.slice(0, 150);
   const inputStyle: React.CSSProperties = {
     width: '100%',
     padding: '10px 12px',
@@ -430,7 +443,7 @@ export default function DownstreamKeyEditorModal({
       open={open}
       onClose={onClose}
       title={editingItem ? tr('编辑下游密钥') : tr('新增下游密钥')}
-      maxWidth={860}
+      maxWidth={advancedOpen ? 1080 : 860}
       bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 12 }}
       footer={(
         <>
@@ -669,7 +682,7 @@ export default function DownstreamKeyEditorModal({
                     </span>
                   ) : null}
                 </label>
-                <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {filteredModels.length === 0 ? (
                     <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{tr('暂无匹配模型')}</div>
                   ) : filteredModels.map((model) => {
@@ -709,7 +722,7 @@ export default function DownstreamKeyEditorModal({
                   </svg>
                   <input value={groupSearch} onChange={(e) => setGroupSearch(e.target.value)} placeholder={tr('搜索群组或模型模式')} />
                 </div>
-                <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {filteredGroups.length === 0 ? (
                     <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{tr('暂无匹配群组')}</div>
                   ) : filteredGroups.map((route) => {
@@ -807,7 +820,7 @@ export default function DownstreamKeyEditorModal({
                   </svg>
                   <input value={credentialSearch} onChange={(e) => setCredentialSearch(e.target.value)} placeholder={tr('搜索站点 / 账号 / 令牌')} />
                 </div>
-                <div style={{ maxHeight: 280, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {exclusionSourceLoading ? (
                     <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{tr('加载站点与令牌中...')}</div>
                   ) : filteredCredentials.length === 0 ? (
@@ -850,70 +863,104 @@ export default function DownstreamKeyEditorModal({
                 preview is pinned beside the lists so a tick shows its result
                 without scrolling away. */}
             <aside className="downstream-key-access-aside" ref={accessPreviewRef}>
-              <div className="downstream-key-advanced-panel downstream-key-access-panel">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <section className="downstream-key-access-panel">
+                <header className="downstream-key-access-header">
                   <div>
                     <div className="downstream-key-modal-section-title">{tr('可访问模型预览')}</div>
                     <div className="downstream-key-modal-help">{tr('按当前勾选的站点、API Key/令牌、模型白名单与倍率上限，实时计算这个密钥实际能访问哪些模型。')}</div>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--color-text-muted)', flex: 'none' }}>
-                    {accessPreview.loading ? tr('计算中...') : null}
-                  </div>
-                </div>
+                  {accessPreview.loading ? <span className="downstream-key-access-loading">{tr('计算中...')}</span> : null}
+                </header>
+
                 {accessPreview.error ? (
-                  <div style={{ fontSize: 12, color: 'var(--color-danger)' }}>{accessPreview.error}</div>
+                  <div className="downstream-key-access-error">{accessPreview.error}</div>
                 ) : null}
+
                 {accessPreview.result ? (
                   <>
-                    <div className="downstream-key-modal-meta">
-                      <span style={{ color: 'var(--color-success)', fontWeight: 600 }}>{tr('可达')} {accessPreview.result.summary.reachable} {tr('个模型')}</span>
-                      <span style={{ marginLeft: 8 }}>
-                        {tr('不可达')} {accessPreview.result.summary.blocked} {tr('个模型')} · {tr('共')} {accessPreview.result.summary.modelsTotal} {tr('个')}
-                      </span>
+                    <div className="downstream-key-access-counts">
+                      <strong>{accessPreview.result.summary.reachable}</strong>
+                      <span>{tr('可达')}</span>
+                      <span className="downstream-key-access-counts-blocked">{accessPreview.result.summary.blocked}</span>
+                      <span>{tr('不可达')}</span>
                       {accessPreview.result.summary.truncated ? (
-                        <span style={{ marginLeft: 8, color: 'var(--color-warning)' }}>{tr('仅评估了前 N 个模型')}</span>
+                        <em>{tr('仅评估了前 N 个模型')}</em>
                       ) : null}
                     </div>
+
                     {accessPreview.result.summary.reasons.length > 0 ? (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {accessPreview.result.summary.reasons.map((reason) => (
-                          <span key={reason.code} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 999, border: '1px solid var(--color-border-light)', color: 'var(--color-text-secondary)' }}>
-                            {tr(reason.label)} ×{reason.count}
-                          </span>
+                      <div className="downstream-key-access-reasons">
+                        {accessPreview.result.summary.reasons.slice(0, 4).map((reason) => (
+                          <span key={reason.code}>{tr(reason.label)} ×{reason.count}</span>
                         ))}
                       </div>
                     ) : null}
-                    <div className="toolbar-search" style={{ maxWidth: '100%' }}>
-                      <input value={accessPreviewSearch} onChange={(e) => setAccessPreviewSearch(e.target.value)} placeholder={tr('搜索模型')} />
+
+                    <div className="downstream-key-access-filters" role="group" aria-label={tr('筛选')}>
+                      {([
+                        ['all', tr('全部'), accessPreview.result.summary.modelsTotal],
+                        ['reachable', tr('可达'), accessPreview.result.summary.reachable],
+                        ['blocked', tr('不可达'), accessPreview.result.summary.blocked],
+                      ] as const).map(([value, label, count]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={accessPreviewFilter === value}
+                          onClick={() => setAccessPreviewFilter(value)}
+                        >
+                          {label} {count}
+                        </button>
+                      ))}
                     </div>
-                    <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+
+                    <div className="toolbar-search">
+                      <input
+                        value={accessPreviewSearch}
+                        onChange={(e) => setAccessPreviewSearch(e.target.value)}
+                        placeholder={tr('搜索模型')}
+                      />
+                    </div>
+
+                    <div className="downstream-key-access-list">
                       {accessPreviewVisible.length === 0 ? (
-                        <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{tr('暂无匹配模型')}</div>
+                        <div className="downstream-key-access-empty">{tr('暂无匹配模型')}</div>
                       ) : accessPreviewVisible.map((entry) => (
-                        <div key={entry.model} style={{ padding: '6px 10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border-light)', background: entry.reachable ? 'var(--color-bg-card)' : 'var(--color-bg-inset)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', flex: 'none', background: entry.reachable ? 'var(--color-success)' : 'var(--color-text-muted)' }} />
-                            <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.model}</span>
-                            <span style={{ fontSize: 11, color: 'var(--color-text-muted)', marginLeft: 'auto', flex: 'none' }}>
-                              {entry.reachable
-                                ? `${entry.channels} ${tr('个通道')}${entry.sites.length ? ` · ${entry.sites.join(' / ')}` : ''}`
-                                : entry.reasons.map((reason) => `${tr(reason.label)} ×${reason.count}`).join('；')}
-                            </span>
-                          </div>
-                          {entry.reachable && entry.warnings.length > 0 ? (
-                            <div style={{ fontSize: 11, color: 'var(--color-warning)', marginTop: 2 }}>
-                              {tr('当前状态')}：{entry.warnings.map((reason) => `${tr(reason.label)} ×${reason.count}`).join('；')}
+                        <div
+                          key={entry.model}
+                          className={`downstream-key-access-row${entry.reachable ? '' : ' is-blocked'}`}
+                        >
+                          <span className="downstream-key-access-dot" aria-hidden="true" />
+                          <div className="downstream-key-access-body">
+                            <div className="downstream-key-access-line">
+                              <span className="downstream-key-access-name">{entry.model}</span>
+                              {entry.reachable ? (
+                                <span className="downstream-key-access-badge">{entry.channels} {tr('个通道')}</span>
+                              ) : null}
                             </div>
-                          ) : null}
+                            <div className="downstream-key-access-meta">
+                              {entry.reachable
+                                ? entry.sites.join(' · ')
+                                : entry.reasons.map((reason) => `${tr(reason.label)} ×${reason.count}`).join('；')}
+                              {entry.reachable && entry.warnings.length > 0 ? (
+                                <span className="downstream-key-access-warn">
+                                  {tr('当前状态')}：{entry.warnings.map((reason) => `${tr(reason.label)} ×${reason.count}`).join('；')}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
                         </div>
                       ))}
                       {accessPreviewModels.length > accessPreviewVisible.length ? (
-                        <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{tr('还有更多模型未显示，可用搜索缩小范围')}</div>
+                        <div className="downstream-key-access-empty">{tr('还有更多模型未显示，可用搜索缩小范围')}</div>
                       ) : null}
                     </div>
+
+                    <footer className="downstream-key-access-hint">
+                      {tr('冷却、熔断等临时状态只作为提示，不影响可达判定。')}
+                    </footer>
                   </>
                 ) : null}
-              </div>
+              </section>
             </aside>
             </div>
           </div>
