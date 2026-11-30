@@ -70,12 +70,47 @@ import {
   resolveProxyFailoverLimits,
 } from '../channelSelection.js';
 import { canFailoverToNextChannel, isFastifyReplyCommitted, sendReplyIfWritable } from '../replySafety.js';
-const GEMINI_MODEL_PROBES = [
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-1.5-flash',
-  'gemini-pro',
-];
+import { buildGeminiProbeCandidates } from './geminiProbeCandidates.js';
+/**
+ * How many routable candidates we are willing to confirm before selecting.
+ * Listing probes are cheap but not free: enough tries to find a live channel,
+ * few enough that a broken pool does not turn one GET into a query storm.
+ */
+const GEMINI_PROBE_PREFILTER_LIMIT = 3;
+
+/**
+ * Candidates restricted to models this key can actually route, so the probe
+ * cannot spend its whole budget on names that belong to another key's pool.
+ * `explainSelection` is side-effect free (unlike `selectChannel`), which is why
+ * the pre-filter uses it. See geminiProbeCandidates.ts for the ordering rule.
+ */
+async function resolveGeminiProbeCandidates(request: FastifyRequest): Promise<string[]> {
+  const policy = getDownstreamRoutingPolicy(request);
+  let availableModels: string[] = [];
+  try {
+    availableModels = await tokenRouter.getAvailableModels();
+  } catch {
+    availableModels = [];
+  }
+  const candidates = buildGeminiProbeCandidates(availableModels);
+  if (candidates.length === 0) return [];
+
+  const routable: string[] = [];
+  for (const model of candidates) {
+    if (routable.length >= GEMINI_PROBE_PREFILTER_LIMIT) break;
+    try {
+      const decision = await tokenRouter.explainSelection(model, [], policy);
+      if (decision.candidates.some((candidate) => candidate.eligible)) routable.push(model);
+    } catch {
+      // A single unroutable candidate must not abort the scan.
+    }
+  }
+  // No candidate reported eligible right now: hand the selection itself the first
+  // few names instead of giving up, because selection has cooldown fallbacks the
+  // eligibility pre-filter does not model.
+  return routable.length > 0 ? routable : candidates.slice(0, GEMINI_PROBE_PREFILTER_LIMIT + 1);
+}
+
 const GEMINI_CLI_STATIC_MODELS = [
   { name: 'models/gemini-2.5-pro', displayName: 'Gemini 2.5 Pro' },
   { name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
@@ -124,7 +159,7 @@ function omitGeminiCliModelField(body: unknown): Record<string, unknown> {
 
 async function selectGeminiChannel(request: FastifyRequest) {
   const policy = getDownstreamRoutingPolicy(request);
-  for (const candidate of GEMINI_MODEL_PROBES) {
+  for (const candidate of await resolveGeminiProbeCandidates(request)) {
     const selected = await tokenRouter.selectChannel(candidate, policy);
     if (selected) return selected;
   }
@@ -133,7 +168,7 @@ async function selectGeminiChannel(request: FastifyRequest) {
 
 async function selectNextGeminiProbeChannel(request: FastifyRequest, excludeChannelIds: number[]) {
   const policy = getDownstreamRoutingPolicy(request);
-  for (const candidate of GEMINI_MODEL_PROBES) {
+  for (const candidate of await resolveGeminiProbeCandidates(request)) {
     const selected = await tokenRouter.selectNextChannel(candidate, excludeChannelIds, policy);
     if (selected) return selected;
   }
@@ -146,7 +181,7 @@ async function selectPreferredGeminiProbeChannel(
   excludeChannelIds: number[],
 ) {
   const policy = getDownstreamRoutingPolicy(request);
-  for (const candidate of GEMINI_MODEL_PROBES) {
+  for (const candidate of await resolveGeminiProbeCandidates(request)) {
     const selected = await tokenRouter.selectPreferredChannel(
       candidate,
       forcedChannelId,

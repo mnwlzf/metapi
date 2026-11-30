@@ -15,6 +15,7 @@ const selectPreferredChannelMock = vi.fn();
 const recordSuccessMock = vi.fn();
 const recordFailureMock = vi.fn();
 const explainSelectionMock = vi.fn();
+const getAvailableModelsMock = vi.fn();
 const invalidateTokenRouterCacheMock = vi.fn();
 const authorizeDownstreamTokenMock = vi.fn();
 const consumeManagedKeyRequestMock = vi.fn();
@@ -73,6 +74,7 @@ vi.mock('../../services/tokenRouter.js', () => ({
     recordSuccess: (...args: unknown[]) => recordSuccessMock(...args),
     recordFailure: (...args: unknown[]) => recordFailureMock(...args),
     explainSelection: (...args: unknown[]) => explainSelectionMock(...args),
+    getAvailableModels: (...args: unknown[]) => getAvailableModelsMock(...args),
   },
   invalidateTokenRouterCache: (...args: unknown[]) => invalidateTokenRouterCacheMock(...args),
 }));
@@ -198,6 +200,8 @@ describe('gemini native proxy routes', () => {
     recordSuccessMock.mockReset();
     recordFailureMock.mockReset();
     explainSelectionMock.mockReset();
+    getAvailableModelsMock.mockReset();
+    getAvailableModelsMock.mockResolvedValue([]);
     authorizeDownstreamTokenMock.mockReset();
     consumeManagedKeyRequestMock.mockReset();
     isModelAllowedByPolicyOrAllowedRoutesMock.mockReset();
@@ -476,6 +480,49 @@ describe('gemini native proxy routes', () => {
           displayName: 'gpt-4.1',
         },
       ],
+    });
+  });
+
+  it('lists models when the routes only expose gemini-3.x/4.x names', async () => {
+    // Regression: model listing used to probe only the legacy gemini-1.x/2.x
+    // names, so a deployment whose routes were all newer Gemini models answered
+    // "503 No available channels for Gemini models" while /v1/models worked.
+    const newModel = 'gemini-4-argon';
+    getAvailableModelsMock.mockResolvedValue([newModel, 'gemini-4-hydrogen']);
+    explainSelectionMock.mockImplementation(async (modelName: string) => (
+      modelName === newModel
+        ? { candidates: [{ eligible: true }], selectedChannelId: 52 }
+        : { candidates: [{ eligible: false }] }
+    ));
+    selectChannelMock.mockImplementation(async (modelName: string) => (
+      modelName === newModel
+        ? {
+          channel: { id: 52, routeId: 22 },
+          site: { id: 78, name: 'relay-site', url: 'https://relay.example.com', platform: 'openai' },
+          account: { id: 38, username: 'relay-user' },
+          tokenName: 'default',
+          tokenValue: 'relay-token',
+          actualModel: newModel,
+        }
+        : null
+    ));
+    dbSelectAllMock
+      .mockResolvedValueOnce([{ modelName: newModel }])
+      .mockResolvedValueOnce([]);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/v1beta/models',
+      headers: {
+        authorization: 'Bearer sk-managed-gemini',
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    // The probe used the model this key can actually reach, not a legacy name.
+    expect(selectChannelMock.mock.calls.map((call) => call[0])).toContain(newModel);
+    expect(response.json()).toEqual({
+      models: [{ name: `models/${newModel}`, displayName: newModel }],
     });
   });
 
