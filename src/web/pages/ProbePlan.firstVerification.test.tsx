@@ -42,6 +42,11 @@ describe('first verification controls in probe plan', () => {
   });
   it('saves edited limits and the automatic switch together', async () => {
     mount();
+    // The queue and its budget knobs live on their own view now, so the settings
+    // form only renders after switching to it.
+    const verificationTab = view.root.findAllByProps({ role: 'tab' }).find((node) =>
+      node.findAllByType('span').some((span) => span.children.join('') === '首次验证队列'))!;
+    act(() => verificationTab.props.onClick());
     const form = view.root.findByType('form');
     const inputs = form.findAllByType('input');
     act(() => inputs[0].props.onChange({ target: { checked: false } }));

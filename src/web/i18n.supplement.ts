@@ -1353,6 +1353,8 @@ export const zhToEnSupplemental: Record<string, string> = {
   '已处理': 'Processed',
   '每批': 'Per batch',
   '探测计划': 'Probe plan',
+  '探测计划视图': 'Probe plan views',
+  '首次验证队列暂不可用': 'The first-verification queue is unavailable right now',
   '常规复测频率': 'Regular re-check frequency',
   '探测对象': 'Probe targets',
   '可探测': 'Probeable',

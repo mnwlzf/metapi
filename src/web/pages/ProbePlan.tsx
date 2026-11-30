@@ -66,6 +66,10 @@ export default function ProbePlan() {
   const [savingModel, setSavingModel] = useState('');
   const [probingModel, setProbingModel] = useState('');
   const [expandedModel, setExpandedModel] = useState<string | null>(null);
+  // Settings and the plan list are different jobs: verification queue + budget
+  // knobs are configuration, the list is day-to-day monitoring. Keeping them on
+  // separate views stops the settings block from pushing the table off screen.
+  const [view, setView] = useState<'plan' | 'verification'>('plan');
   const planQuery = useQuery({
     queryKey: ['model-probe-plan'],
     queryFn: () => api.getModelProbePlan(),
@@ -78,6 +82,7 @@ export default function ProbePlan() {
     return counts;
   }, { probeable: 0, 'manual-disabled': 0, 'policy-disabled': 0 }), [models]);
   const pendingModels = models.filter((model) => model.pendingVerificationCount > 0);
+  const pendingTotal = models.reduce((sum, model) => sum + model.pendingVerificationCount, 0);
   const tabModels = useMemo(() => models.filter((model) => planTab === 'pending-verification'
     ? model.pendingVerificationCount > 0 : model.tab === planTab), [models, planTab]);
   const typeCounts = useMemo(() => tabModels.reduce((counts, model) => {
@@ -219,19 +224,16 @@ export default function ProbePlan() {
       )}
       loading={planQuery.isLoading}
       loadingFallback={<div className="probe-plan-loading"><span className="spinner" />{tr('正在加载探测计划')}</div>}
-      isEmpty={!planQuery.isLoading && models.length === 0}
+      isEmpty={view === 'plan' && !planQuery.isLoading && models.length === 0}
       emptyTitle={tr('暂无已发现模型')}
       emptyDesc={tr('先刷新站点的模型列表，模型出现后即可在这里调整探测频率。')}
       beforeList={(
         <>
-          {planQuery.data?.firstVerification && <FirstVerificationPanel
-            data={planQuery.data.firstVerification}
-            pendingCount={models.reduce((sum, model) => sum + model.pendingVerificationCount, 0)}
-            onRefresh={async () => { await planQuery.refetch(); }}
-          />}
-          {/* One toolbar instead of five stacked blocks: the overview numbers fold
-              into the tab row, the two tab rows merge into one, and the rule text
-              moves behind a disclosure so the table is not pushed off screen. */}
+          <div className="probe-plan-views" role="tablist" aria-label={tr('探测计划视图')}>
+            <ViewTab active={view === 'plan'} label={tr('探测计划')} count={models.length} onClick={() => setView('plan')} />
+            <ViewTab active={view === 'verification'} label={tr('首次验证队列')} count={pendingTotal} onClick={() => setView('verification')} />
+          </div>
+          {view === 'plan' ? (
           <div className="probe-plan-toolbar">
             <div className="probe-plan-toolbar-head">
               <div className="probe-plan-status-tabs" role="tablist" aria-label={tr('按模型状态筛选')}>
@@ -291,11 +293,22 @@ export default function ProbePlan() {
               </details>
             )}
           </div>
+          ) : null}
         </>
       )}
-      cardStyle={{ padding: 0 }}
+      cardStyle={view === 'verification'
+        ? { padding: 0, border: 'none', background: 'transparent', overflowX: 'visible' }
+        : { padding: 0 }}
     >
-      {isMobile ? (
+      {view === 'verification' ? (
+        planQuery.data?.firstVerification ? (
+          <FirstVerificationPanel
+            data={planQuery.data.firstVerification}
+            pendingCount={pendingTotal}
+            onRefresh={async () => { await planQuery.refetch(); }}
+          />
+        ) : <div className="probe-plan-no-results">{tr('首次验证队列暂不可用')}</div>
+      ) : isMobile ? (
         <div className="probe-plan-mobile-list">
           {filteredModels.map((model) => (
             <MobileCard
@@ -370,6 +383,14 @@ export default function ProbePlan() {
         </div>
       )}
     </ListPage>
+  );
+}
+
+function ViewTab({ active, label, count, onClick }: { active: boolean; label: string; count: number; onClick: () => void }) {
+  return (
+    <button type="button" role="tab" aria-selected={active} className={`probe-plan-view-tab${active ? ' is-active' : ''}`} onClick={onClick}>
+      <span>{label}</span><span className="probe-plan-view-count">{count.toLocaleString()}</span>
+    </button>
   );
 }
 
