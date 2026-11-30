@@ -1188,6 +1188,32 @@ body.site-drag-active * {
   gap: 12px;
 }
 
+/* Wide screens: lists on the left, the reachability preview pinned on the right.
+   Editing a condition and reading its effect should never need a scroll. */
+.downstream-key-advanced-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  align-items: start;
+}
+
+.downstream-key-access-aside {
+  position: sticky;
+  /* Clear the modal's own sticky header, otherwise the panel tucks under it. */
+  top: 56px;
+  min-width: 0;
+}
+
+.downstream-key-access-panel {
+  max-height: min(58vh, 520px);
+}
+
+/* Only phones need the jump-to-details summary; on wide screens the panel is
+   already beside the form. */
+.downstream-key-preview-summary {
+  display: none;
+}
+
 .downstream-key-advanced-panel {
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
@@ -1222,6 +1248,34 @@ body.site-drag-active * {
   .downstream-key-modal-grid,
   .downstream-key-advanced-grid {
     grid-template-columns: 1fr;
+  }
+
+  .downstream-key-advanced-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .downstream-key-access-aside {
+    position: static;
+  }
+
+  .downstream-key-access-panel {
+    max-height: none;
+  }
+
+  .downstream-key-preview-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--color-border-light);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg-inset);
+    color: var(--color-text-secondary);
+    font-size: 12px;
+    line-height: 1.45;
+    text-align: left;
+    cursor: pointer;
   }
 }
 

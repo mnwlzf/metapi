@@ -1344,6 +1344,8 @@ export const zhToEnSupplemental: Record<string, string> = {
   '高级规则群组': 'Advanced Rules Group',
   '高级配置': 'Advanced Config',
   '可访问模型预览': 'Reachable models preview',
+  '可访问模型': 'Reachable models',
+  '查看明细': 'View details',
   '最近一批': 'Latest batch',
   '已处理': 'Processed',
   '每批': 'Per batch',

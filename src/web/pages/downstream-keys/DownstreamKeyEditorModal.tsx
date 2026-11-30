@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import CenteredModal from '../../components/CenteredModal.js';
 import { api, type DownstreamAccessPreviewResponse } from '../../api.js';
 import { generateDownstreamSkKey } from '../helpers/generateDownstreamSkKey.js';
@@ -292,6 +292,7 @@ export default function DownstreamKeyEditorModal({
     result: DownstreamAccessPreviewResponse | null;
   }>({ loading: false, error: null, result: null });
   const [accessPreviewSearch, setAccessPreviewSearch] = useState('');
+  const accessPreviewRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -593,6 +594,21 @@ export default function DownstreamKeyEditorModal({
               <div className="downstream-key-modal-help">用于对特定站点做分发倍率微调；留空或 `{}` 表示走默认倍率。</div>
             </div>
 
+            {/* Phones: lists and preview cannot sit side by side, so the summary
+                jumps to the details instead of making the operator scroll. */}
+            {accessPreview.result ? (
+              <button
+                type="button"
+                className="downstream-key-preview-summary"
+                onClick={() => accessPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              >
+                <span>
+                  {tr('可访问模型')}：{tr('可达')} <strong>{accessPreview.result.summary.reachable}</strong> · {tr('不可达')} {accessPreview.result.summary.blocked}
+                </span>
+                <span style={{ marginLeft: 'auto', color: 'var(--color-primary)' }}>{tr('查看明细')}</span>
+              </button>
+            ) : null}
+            <div className="downstream-key-advanced-layout">
             <div className="downstream-key-advanced-grid" style={{ gridTemplateColumns: '1fr' }}>
               <div className="downstream-key-advanced-panel">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -826,10 +842,15 @@ export default function DownstreamKeyEditorModal({
                 </div>
               </div>
 
-              {/* Combined preview: the three allow-lists above are AND-ed at request
-                  time, so the only trustworthy answer to "which models can this key
-                  use" comes from the router itself (see access-preview endpoint). */}
-              <div className="downstream-key-advanced-panel">
+            </div>
+
+            {/* Wide screens: the three allow-lists above are AND-ed at request time,
+                so the only trustworthy answer to "which models can this key use"
+                comes from the router itself (see access-preview endpoint). The
+                preview is pinned beside the lists so a tick shows its result
+                without scrolling away. */}
+            <aside className="downstream-key-access-aside" ref={accessPreviewRef}>
+              <div className="downstream-key-advanced-panel downstream-key-access-panel">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <div>
                     <div className="downstream-key-modal-section-title">{tr('可访问模型预览')}</div>
@@ -865,7 +886,7 @@ export default function DownstreamKeyEditorModal({
                     <div className="toolbar-search" style={{ maxWidth: '100%' }}>
                       <input value={accessPreviewSearch} onChange={(e) => setAccessPreviewSearch(e.target.value)} placeholder={tr('搜索模型')} />
                     </div>
-                    <div style={{ maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {accessPreviewVisible.length === 0 ? (
                         <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{tr('暂无匹配模型')}</div>
                       ) : accessPreviewVisible.map((entry) => (
@@ -893,6 +914,7 @@ export default function DownstreamKeyEditorModal({
                   </>
                 ) : null}
               </div>
+            </aside>
             </div>
           </div>
         ) : null}
