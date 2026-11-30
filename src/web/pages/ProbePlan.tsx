@@ -1,10 +1,12 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api.js';
 import { useToast } from '../components/Toast.js';
 import { MobileCard, MobileField } from '../components/MobileCard.js';
 import { useIsMobile } from '../components/useIsMobile.js';
 import ListPage from '../components/ListPage.js';
+import PaginationControls from '../components/PaginationControls.js';
+import { usePersistedPageSize } from '../components/usePersistedPageSize.js';
 import { tr } from '../i18n.js';
 import FirstVerificationPanel from './probe-plan/FirstVerificationPanel.js';
 
@@ -66,6 +68,11 @@ export default function ProbePlan() {
   const [savingModel, setSavingModel] = useState('');
   const [probingModel, setProbingModel] = useState('');
   const [expandedModel, setExpandedModel] = useState<string | null>(null);
+  // Supplier (site) filter: one model can be served by several upstream sites,
+  // and "why is this model not probed" is usually a single-site question.
+  const [siteFilter, setSiteFilter] = useState<'all' | number>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = usePersistedPageSize('probePlan');
   // Settings and the plan list are different jobs: verification queue + budget
   // knobs are configuration, the list is day-to-day monitoring. Keeping them on
   // separate views stops the settings block from pushing the table off screen.
@@ -90,16 +97,36 @@ export default function ProbePlan() {
     return counts;
   }, {} as Partial<Record<ProbeModelType, number>>), [tabModels]);
   const customCount = models.filter((model) => model.tab === 'probeable' && model.overridden).length;
+  const siteOptions = useMemo(() => {
+    const byId = new Map<number, string>();
+    for (const model of tabModels) {
+      for (const key of [...model.keyResults, ...model.manualExcludedKeys, ...model.policyExcludedKeys]) {
+        if (key.siteId > 0 && !byId.has(key.siteId)) byId.set(key.siteId, key.siteName);
+      }
+    }
+    return [...byId.entries()].sort((left, right) => left[1].localeCompare(right[1]));
+  }, [tabModels]);
   const filteredModels = useMemo(() => {
     const query = search.trim().toLowerCase();
     return tabModels.filter((model) => {
       if (query && !model.modelName.toLowerCase().includes(query)) return false;
       if (typeFilter !== 'all' && model.type !== typeFilter) return false;
+      if (siteFilter !== 'all'
+        && ![...model.keyResults, ...model.manualExcludedKeys, ...model.policyExcludedKeys]
+          .some((key) => key.siteId === siteFilter)) return false;
       if (planTab === 'probeable' && overrideFilter === 'automatic' && model.overridden) return false;
       if (planTab === 'probeable' && overrideFilter === 'custom' && !model.overridden) return false;
       return true;
     });
-  }, [overrideFilter, planTab, search, tabModels, typeFilter]);
+  }, [overrideFilter, planTab, search, siteFilter, tabModels, typeFilter]);
+  const totalPages = Math.max(1, Math.ceil(filteredModels.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedModels = useMemo(
+    () => filteredModels.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [filteredModels, pageSize, safePage],
+  );
+  // Any filter change invalidates the current page offset.
+  useEffect(() => { setPage(1); }, [planTab, search, typeFilter, overrideFilter, siteFilter, pageSize, view]);
 
   async function updateInterval(modelName: string, intervalHours: number | null) {
     setSavingModel(modelName);
@@ -212,6 +239,7 @@ export default function ProbePlan() {
   }
 
   return (
+    <>
     <ListPage
       className="probe-plan-page"
       title={tr('模型探测计划')}
@@ -263,6 +291,19 @@ export default function ProbePlan() {
                   ))}
                 </select>
               </label>
+              <label className="probe-plan-select">
+                <span>{tr('供应商')}</span>
+                <select
+                  value={siteFilter === 'all' ? 'all' : String(siteFilter)}
+                  onChange={(event) => setSiteFilter(event.target.value === 'all' ? 'all' : Number(event.target.value))}
+                  aria-label={tr('按供应商筛选')}
+                >
+                  <option value="all">{tr('全部供应商')}</option>
+                  {siteOptions.map(([siteId, siteName]) => (
+                    <option key={siteId} value={siteId}>{siteName}</option>
+                  ))}
+                </select>
+              </label>
               {planTab === 'probeable' && (
                 <label className="probe-plan-select">
                   <span>{tr('频率设置')}</span>
@@ -310,7 +351,7 @@ export default function ProbePlan() {
         ) : <div className="probe-plan-no-results">{tr('首次验证队列暂不可用')}</div>
       ) : isMobile ? (
         <div className="probe-plan-mobile-list">
-          {filteredModels.map((model) => (
+          {pagedModels.map((model) => (
             <MobileCard
               key={model.modelName}
               compact
@@ -355,7 +396,7 @@ export default function ProbePlan() {
               </tr>
             </thead>
             <tbody>
-              {filteredModels.map((model) => (
+              {pagedModels.map((model) => (
                 <Fragment key={model.modelName}>
                   <tr>
                   <td>
@@ -383,6 +424,21 @@ export default function ProbePlan() {
         </div>
       )}
     </ListPage>
+      {view === 'plan' && totalPages > 1 ? (
+        <PaginationControls
+          page={safePage}
+          totalPages={totalPages}
+          onPageChange={(next) => setPage((current) => {
+            const resolved = typeof next === 'function' ? next(current) : next;
+            return Math.min(Math.max(1, resolved), totalPages);
+          })}
+          visible
+          totalItems={filteredModels.length}
+          pageSize={pageSize}
+          onPageSizeChange={(next) => { setPageSize(next); setPage(1); }}
+        />
+      ) : null}
+    </>
   );
 }
 

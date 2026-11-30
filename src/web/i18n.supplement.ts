@@ -269,6 +269,8 @@ export const zhToEnSupplemental: Record<string, string> = {
   '更新令牌失败': 'Update token failed',
   '更新失败': 'Update failed',
   '供应商': 'supplier',
+  '全部供应商': 'All suppliers',
+  '按供应商筛选': 'Filter by supplier',
   '共': 'common',
   '关闭': 'closure',
   '关于': 'about',
