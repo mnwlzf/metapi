@@ -1,9 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { TextDecoder } from 'node:util';
 import { fetch } from 'undici';
-import { and, eq } from 'drizzle-orm';
 import { config, resolveProxyStreamIdleTimeoutMs } from '../../config.js';
-import { db, schema } from '../../db/index.js';
 import { formatUtcSqlDateTime } from '../../services/localTimeService.js';
 import { parseProxyUsage } from '../../services/proxyUsageParser.js';
 import { isModelAllowedByPolicyOrAllowedRoutes } from '../../services/downstreamApiKeyService.js';
@@ -70,7 +68,7 @@ import {
   resolveProxyFailoverLimits,
 } from '../channelSelection.js';
 import { canFailoverToNextChannel, isFastifyReplyCommitted, sendReplyIfWritable } from '../replySafety.js';
-import { buildGeminiProbeCandidates } from './geminiProbeCandidates.js';
+import { buildGeminiProbeCandidates, isGeminiModelName } from './geminiProbeCandidates.js';
 /**
  * How many routable candidates we are willing to confirm before selecting.
  * Listing probes are cheap but not free: enough tries to find a live channel,
@@ -249,26 +247,33 @@ async function filterGeminiListedModelsForPolicy(
   };
 }
 
+/**
+ * Model list for `GET /v1beta/models` when the upstream is not a Gemini family
+ * platform (a relay such as sub2api/new-api behind us).
+ *
+ * The source is the router's own exposed model names — exactly what the
+ * OpenAI-compatible `/v1/models` surface reports. Reading `model_availability`
+ * here instead returned an empty list for managed-token connections, whose
+ * verified rows live in `token_model_availability`: routing served the models,
+ * `/v1/models` listed them, and `/v1beta/models` still answered
+ * `{"models":[]}`, so downstream panels reported
+ * "Upstream returned no supported models" for a key that plainly had models.
+ *
+ * Gemini-native clients only understand Gemini ids, so non-Gemini routes stay out.
+ */
 async function readRouteAwareGeminiModels(request: FastifyRequest): Promise<Array<{ name: string; displayName: string }>> {
   const policy = getDownstreamRoutingPolicy(request);
-  const rows = await db.select({ modelName: schema.modelAvailability.modelName })
-    .from(schema.modelAvailability)
-    .innerJoin(schema.accounts, eq(schema.modelAvailability.accountId, schema.accounts.id))
-    .innerJoin(schema.sites, eq(schema.accounts.siteId, schema.sites.id))
-    .where(and(
-      eq(schema.modelAvailability.available, true),
-      eq(schema.accounts.status, 'active'),
-      eq(schema.sites.status, 'active'),
-    ))
-    .all();
-  const routeAliases = await db.select({ displayName: schema.tokenRoutes.displayName })
-    .from(schema.tokenRoutes)
-    .where(eq(schema.tokenRoutes.enabled, true))
-    .all();
-  const deduped = Array.from(new Set([
-    ...rows.map((row: any) => String(row.modelName || '').trim()).filter(Boolean),
-    ...routeAliases.map((row: any) => String(row.displayName || '').trim()).filter(Boolean),
-  ])).sort();
+  let modelNames: string[] = [];
+  try {
+    modelNames = await tokenRouter.getAvailableModels();
+  } catch {
+    modelNames = [];
+  }
+  const deduped = Array.from(new Set(
+    modelNames
+      .map((modelName) => String(modelName || '').trim())
+      .filter((modelName) => isGeminiModelName(modelName)),
+  )).sort();
 
   const allowed: Array<{ name: string; displayName: string }> = [];
   for (const modelName of deduped) {

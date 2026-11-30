@@ -437,7 +437,7 @@ describe('gemini native proxy routes', () => {
     });
   });
 
-  it('synthesizes /v1beta/models from locally available routed models for non-gemini upstreams', async () => {
+  it('synthesizes /v1beta/models from the router model list for non-gemini upstreams', async () => {
     selectChannelMock.mockReturnValue({
       channel: { id: 41, routeId: 22 },
       site: { id: 77, name: 'openai-site', url: 'https://api.openai.com', platform: 'openai' },
@@ -446,14 +446,16 @@ describe('gemini native proxy routes', () => {
       tokenValue: 'openai-access-token',
       actualModel: 'gpt-4.1',
     });
-    dbSelectAllMock
-      .mockResolvedValueOnce([
-        { modelName: 'gpt-4.1' },
-        { modelName: 'claude-sonnet-4-5-20250929' },
-      ])
-      .mockResolvedValueOnce([
-        { displayName: 'gemini-2.5-flash' },
-      ]);
+    // Routing is built from token-level availability; the listing must read the
+    // router's names, not the account-level table (which stayed empty for
+    // managed-token connections and produced {"models":[]}).
+    getAvailableModelsMock.mockResolvedValue([
+      'gpt-4.1',
+      'claude-sonnet-4-5-20250929',
+      'gemini-2.5-flash',
+      'gemini-3.8-flash',
+    ]);
+    explainSelectionMock.mockResolvedValue({ selectedChannelId: 41 });
 
     const response = await app.inject({
       method: 'GET',
@@ -465,19 +467,17 @@ describe('gemini native proxy routes', () => {
 
     expect(response.statusCode).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
+    // Gemini-native clients only understand Gemini ids, so non-Gemini routes
+    // are filtered out here instead of being handed downstream.
     expect(response.json()).toEqual({
       models: [
-        {
-          name: 'models/claude-sonnet-4-5-20250929',
-          displayName: 'claude-sonnet-4-5-20250929',
-        },
         {
           name: 'models/gemini-2.5-flash',
           displayName: 'gemini-2.5-flash',
         },
         {
-          name: 'models/gpt-4.1',
-          displayName: 'gpt-4.1',
+          name: 'models/gemini-3.8-flash',
+          displayName: 'gemini-3.8-flash',
         },
       ],
     });
@@ -506,9 +506,6 @@ describe('gemini native proxy routes', () => {
         }
         : null
     ));
-    dbSelectAllMock
-      .mockResolvedValueOnce([{ modelName: newModel }])
-      .mockResolvedValueOnce([]);
 
     const response = await app.inject({
       method: 'GET',
