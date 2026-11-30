@@ -499,6 +499,53 @@ describe('stats proxy logs routes', () => {
     expect(body.items[0]?.downstreamKeyGroupName).toBe('项目甲');
   });
 
+  it('filters proxy logs by model brand and scopes summary and model options', async () => {
+    const site = await db.insert(schema.sites).values({
+      name: 'brand-site', url: 'https://brand.example.com', platform: 'openai',
+    }).returning().get();
+    const account = await db.insert(schema.accounts).values({
+      siteId: site.id, username: 'brand-user', accessToken: 'brand-token', status: 'active',
+    }).returning().get();
+    await db.insert(schema.proxyLogs).values([
+      { accountId: account.id, modelRequested: 'gpt-6.1-sol', modelActual: 'gpt-6.1-sol', status: 'success', totalTokens: 10 },
+      { accountId: account.id, modelRequested: 'gpt-alias', modelActual: 'deepseek-v4', status: 'failed', totalTokens: 20 },
+      { accountId: account.id, modelRequested: 'deepseek/deepseek-v3', modelActual: '', status: 'success', totalTokens: 21 },
+      { accountId: account.id, modelRequested: 'kimi-k2.5', modelActual: 'kimi-k2.5', status: 'success', totalTokens: 30 },
+      { accountId: account.id, modelRequested: 'gemini-3-pro', modelActual: 'gemini-3-pro', status: 'success', totalTokens: 40 },
+      { accountId: account.id, modelRequested: 'custom-model', modelActual: 'custom-model', status: 'success', totalTokens: 50 },
+    ]).run();
+
+    const response = await app.inject({ method: 'GET', url: '/api/stats/proxy-logs?brand=OpenAI&siteId=' + site.id });
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as { items: Array<Record<string, unknown>>; total: number; summary: { totalCount: number }; models: string[]; brands: Array<{ value: string; label: string }> };
+    expect(body.total).toBe(1);
+    expect(body.items[0]?.modelActual).toBe('gpt-6.1-sol');
+    expect(body.summary.totalCount).toBe(1);
+    expect(body.models).toEqual(['gpt-6.1-sol']);
+    expect(body.brands).toEqual(expect.arrayContaining([
+      { value: 'OpenAI', label: 'OpenAI' },
+      { value: 'DeepSeek', label: 'DeepSeek' },
+      { value: 'Moonshot', label: 'Kimi / Moonshot' },
+      { value: 'Google', label: 'Gemini / Google' },
+      { value: 'other', label: '其他 / 未识别' },
+    ]));
+
+    const fallbackResponse = await app.inject({ method: 'GET', url: '/api/stats/proxy-logs?brand=DeepSeek' });
+    expect(fallbackResponse.statusCode).toBe(200);
+    const deepseekBody = fallbackResponse.json() as { total: number; items: Array<Record<string, unknown>>; summary: { totalCount: number; totalTokensAll: number } };
+    expect(deepseekBody.total).toBe(2);
+    expect(deepseekBody.items.map((item) => item.modelActual)).toEqual(expect.arrayContaining(['deepseek-v4', '']));
+    expect(deepseekBody.summary).toMatchObject({ totalCount: 2, totalTokensAll: 41 });
+    const paged = await app.inject({ method: 'GET', url: '/api/stats/proxy-logs?view=query&brand=deepseek&limit=1&offset=1' });
+    expect(paged.statusCode).toBe(200);
+    expect(paged.json()).toMatchObject({ total: 2, page: 2, pageSize: 1 });
+    expect(paged.json().items).toHaveLength(1);
+    const other = await app.inject({ method: 'GET', url: '/api/stats/proxy-logs?brand=other' });
+    expect(other.json()).toMatchObject({ total: 1, items: [{ modelActual: 'custom-model' }] });
+    const empty = await app.inject({ method: 'GET', url: '/api/stats/proxy-logs?brand=Anthropic' });
+    expect(empty.json()).toMatchObject({ total: 0, items: [], summary: { totalCount: 0 } });
+  });
+
   it('filters proxy logs by site and time range', async () => {
     const alphaSite = await db
       .insert(schema.sites)

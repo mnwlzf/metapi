@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { db, schema } from '../../db/index.js';
-import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { buildProxyLogBrandCondition, buildProxyLogBrandOptions, getProxyLogBrand, normalizeProxyLogBrand } from '../../services/proxyLogBrandFilter.js';
 import { config } from '../../config.js';
 import {
   parseProxyLogBillingDetails,
@@ -129,6 +130,7 @@ function buildProxyLogWhereClause(params: {
   downstreamKeyId?: number | null;
   siteId?: number | null;
   model?: string | null;
+  brandCondition?: SQL | null;
   fromUtc?: string | null;
   toUtc?: string | null;
 }) {
@@ -152,11 +154,12 @@ function buildProxyLogWhereClause(params: {
     downstreamKeyCondition,
     params.siteId ? eq(schema.sites.id, params.siteId) : null,
     modelCondition,
+    params.brandCondition,
     params.fromUtc ? gte(schema.proxyLogs.createdAt, params.fromUtc) : null,
     params.toUtc ? lt(schema.proxyLogs.createdAt, params.toUtc) : null,
   ].filter(
     (condition): condition is NonNullable<typeof condition> =>
-      condition !== null,
+      condition != null,
   );
 
   if (conditions.length === 0) return undefined;
@@ -401,6 +404,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
     downstreamKeyId?: string;
     siteId?: string;
     model?: string;
+    brand?: string;
     from?: string;
     to?: string;
   }) {
@@ -412,6 +416,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
     const downstreamKeyId = normalizeProxyLogSiteId(params.downstreamKeyId);
     const siteId = normalizeProxyLogSiteId(params.siteId);
     const model = normalizeProxyLogModelFilter(params.model);
+    const brandCondition = await buildProxyLogBrandCondition(params.brand);
     const fromUtc = normalizeProxyLogTimeBoundary(params.from);
     const toUtc = normalizeProxyLogTimeBoundary(params.to);
     // A search term forces a full-table scan because `LIKE '%kw%'` cannot
@@ -429,6 +434,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
       downstreamKeyId,
       siteId,
       model,
+      brandCondition,
       fromUtc: effectiveFromUtc,
       toUtc,
     });
@@ -705,6 +711,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
     downstreamKeyId?: string;
     siteId?: string;
     model?: string;
+    brand?: string;
     from?: string;
     to?: string;
   }) {
@@ -714,6 +721,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
     const downstreamKeyId = normalizeProxyLogSiteId(params.downstreamKeyId);
     const siteId = normalizeProxyLogSiteId(params.siteId);
     const model = normalizeProxyLogModelFilter(params.model);
+    const brandCondition = await buildProxyLogBrandCondition(params.brand);
     const fromUtc = normalizeProxyLogTimeBoundary(params.from);
     const toUtc = normalizeProxyLogTimeBoundary(params.to);
     const summaryWhere = buildProxyLogWhereClause({
@@ -722,6 +730,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
       downstreamKeyId,
       siteId,
       model,
+      brandCondition,
       fromUtc,
       toUtc,
     });
@@ -731,6 +740,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
       siteId,
       downstreamKeyId,
       model,
+      brandCondition,
       fromUtc,
       toUtc,
     });
@@ -895,11 +905,14 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
         totalTokensAll: Number(summaryRow?.totalTokensAll || 0),
       },
       sites: siteRows,
+      brands: buildProxyLogBrandOptions((modelOptionRows || []).map((row) => String(row.modelActual || row.modelRequested || ''))),
       models: (() => {
         const names = new Set<string>();
         for (const row of modelOptionRows || []) {
           const raw = String(row.modelActual || row.modelRequested || '').trim();
           if (!raw) continue;
+          const selectedBrand = normalizeProxyLogBrand(params.brand);
+          if (selectedBrand && getProxyLogBrand(raw) !== selectedBrand) continue;
           names.add(canonicalizeModelName(raw) || raw);
         }
         return Array.from(names).sort((left: string, right: string) =>
@@ -918,6 +931,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
       client?: string;
       siteId?: string;
       model?: string;
+      brand?: string;
       from?: string;
       to?: string;
       view?: string;
@@ -940,6 +954,7 @@ export function registerStatsProxyLogsRoutes(app: FastifyInstance): void {
       summary: metaPayload.summary,
       sites: metaPayload.sites,
       models: metaPayload.models,
+      brands: metaPayload.brands,
     };
   });
 

@@ -546,6 +546,7 @@ export function readProxyLogsRouteState(
     downstreamKeyId: normalizeRouteSiteId(params.get('downstreamKeyId')),
     siteId: normalizeRouteSiteId(params.get('siteId')),
     model: normalizeRouteModel(params.get('model')),
+    brand: normalizeRouteSearch(params.get('brand')),
     from: normalizeRouteDateTimeInput(params.get('from')),
     to: normalizeRouteDateTimeInput(params.get('to')),
   };
@@ -559,6 +560,7 @@ export function buildProxyLogsRouteSearch(input: {
   downstreamKeyId: number | null;
   siteId: number | null;
   model: string;
+  brand?: string;
   from: string;
   to: string;
   /** Page size that is implied by the user's stored preference and therefore
@@ -574,6 +576,7 @@ export function buildProxyLogsRouteSearch(input: {
   if (input.downstreamKeyId) params.set('downstreamKeyId', String(input.downstreamKeyId));
   if (input.siteId) params.set('siteId', String(input.siteId));
   if (input.model.trim()) params.set('model', input.model.trim());
+  if (input.brand?.trim()) params.set('brand', input.brand.trim());
   if (input.from.trim()) params.set('from', input.from.trim());
   if (input.to.trim()) params.set('to', input.to.trim());
   const next = params.toString();

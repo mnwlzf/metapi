@@ -517,6 +517,7 @@ export type ProxyLogsSummary = {
 };
 
 export type ProxyLogsQuery = {
+  brand?: string;
   limit?: number;
   offset?: number;
   status?: ProxyLogStatusFilter;
@@ -1014,6 +1015,7 @@ export const api = {
       summary: ProxyLogsResponse['summary'];
       sites: Array<{ id: number; name: string; status?: string | null }>;
       models: string[];
+      brands: Array<{ value: string; label: string }>;
     }>;
   },
   getProxyLogDetail: (id: number) =>

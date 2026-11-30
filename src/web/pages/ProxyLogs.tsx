@@ -93,6 +93,8 @@ export default function ProxyLogs() {
     initialRouteState.siteId,
   );
   const [modelFilter, setModelFilter] = useState(initialRouteState.model);
+  const [brandFilter, setBrandFilter] = useState(initialRouteState.brand);
+  const [brandOptions, setBrandOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
   const [fromInput, setFromInput] = useState(initialRouteState.from);
   const [toInput, setToInput] = useState(initialRouteState.to);
@@ -168,6 +170,7 @@ export default function ProxyLogs() {
     setSiteFilter((current) =>
       current === next.siteId ? current : next.siteId,
     );
+    setBrandFilter((current) => current === next.brand ? current : next.brand);
     setModelFilter((current) =>
       current === next.model ? current : next.model,
     );
@@ -189,6 +192,7 @@ export default function ProxyLogs() {
       downstreamKeyId: downstreamKeyFilter,
       siteId: siteFilter,
       model: modelFilter,
+      brand: brandFilter,
       from: fromInput,
       to: toInput,
       pageSizeDefault: storedPageSize,
@@ -207,6 +211,7 @@ export default function ProxyLogs() {
     downstreamKeyFilter,
     siteFilter,
     modelFilter,
+    brandFilter,
     fromInput,
     toInput,
     location.search,
@@ -221,6 +226,7 @@ export default function ProxyLogs() {
     || downstreamKeyFilter != null
     || siteFilter != null
     || modelFilter.trim() !== ''
+    || brandFilter !== ''
     || fromInput !== ''
     || toInput !== '';
 
@@ -333,6 +339,7 @@ export default function ProxyLogs() {
           ...(downstreamKeyFilter ? { downstreamKeyId: downstreamKeyFilter } : {}),
           ...(siteFilter ? { siteId: siteFilter } : {}),
           ...(modelFilter ? { model: modelFilter } : {}),
+          ...(brandFilter ? { brand: brandFilter } : {}),
           ...(fromApiBoundary ? { from: fromApiBoundary } : {}),
           ...(toApiBoundaryValue ? { to: toApiBoundaryValue } : {}),
         };
@@ -358,6 +365,7 @@ export default function ProxyLogs() {
       hasInvalidTimeRange,
       pageSize,
       modelFilter,
+      brandFilter,
       siteFilter,
       statusFilter,
       toApiBoundaryValue,
@@ -384,6 +392,7 @@ export default function ProxyLogs() {
           ...(downstreamKeyFilter ? { downstreamKeyId: downstreamKeyFilter } : {}),
           ...(siteFilter ? { siteId: siteFilter } : {}),
           ...(modelFilter ? { model: modelFilter } : {}),
+          ...(brandFilter ? { brand: brandFilter } : {}),
           ...(fromApiBoundary ? { from: fromApiBoundary } : {}),
           ...(toApiBoundaryValue ? { to: toApiBoundaryValue } : {}),
           ...(forceRefresh ? { refresh: 1 } : {}),
@@ -408,6 +417,7 @@ export default function ProxyLogs() {
           );
         setSites(normalized);
         setModelOptions(Array.isArray(data.models) ? data.models : []);
+        setBrandOptions(Array.isArray(data.brands) ? data.brands : []);
       } catch (error) {
         if (controller.signal.aborted) return;
         if (seq !== metaLoadSeq.current) return;
@@ -421,6 +431,8 @@ export default function ProxyLogs() {
       deferredSearchInput,
       fromApiBoundary,
       hasInvalidTimeRange,
+      modelFilter,
+      brandFilter,
       siteFilter,
       statusFilter,
       toApiBoundaryValue,
@@ -860,6 +872,25 @@ export default function ProxyLogs() {
       <div className="proxy-logs-filter-select">
         <ModernSelect
           size="sm"
+          value={brandFilter}
+          onChange={(nextValue) => {
+            setBrandFilter(nextValue);
+            setModelFilter('');
+            setPage(1);
+          }}
+          options={[
+            { value: '', label: tr('全部上游类别') },
+            ...(brandFilter && !brandOptions.some((option) => option.value === brandFilter)
+              ? [{ value: brandFilter, label: brandFilter }]
+              : []),
+            ...brandOptions.map((option) => ({ ...option, label: tr(option.label) })),
+          ]}
+          placeholder={tr('全部上游类别')}
+        />
+      </div>
+      <div className="proxy-logs-filter-select">
+        <ModernSelect
+          size="sm"
           value={modelFilter || ''}
           onChange={(nextValue) => {
             setModelFilter(nextValue || '');
@@ -915,6 +946,7 @@ export default function ProxyLogs() {
           setDownstreamKeyFilter(null);
           setSiteFilter(null);
           setModelFilter('');
+          setBrandFilter('');
           setFromInput('');
           setToInput('');
           setSearchInput('');

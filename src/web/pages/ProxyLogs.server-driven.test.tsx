@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 import { ToastProvider } from '../components/Toast.js';
 import ProxyLogs from './ProxyLogs.js';
+import ModernSelect from '../components/ModernSelect.js';
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -149,6 +150,10 @@ describe('ProxyLogs server-driven page', () => {
     apiMock.getProxyLogsMeta.mockResolvedValue({
       summary: buildListResponse().summary,
       clientOptions: buildListResponse().clientOptions,
+      brands: [
+        { value: 'OpenAI', label: 'OpenAI' },
+        { value: 'Moonshot', label: 'Kimi / Moonshot' },
+      ],
       sites: [
         { id: 1, name: 'main-site', status: 'active' },
         { id: 2, name: 'backup-site', status: 'active' },
@@ -290,6 +295,44 @@ describe('ProxyLogs server-driven page', () => {
       await act(async () => {
         root?.unmount();
       });
+    }
+  });
+
+  it('restores category and sends category changes to both list and summary queries', async () => {
+    let root!: WebTestRenderer;
+    try {
+      await act(async () => {
+        root = create(
+          <MemoryRouter initialEntries={['/logs?brand=OpenAI']}>
+            <ToastProvider><ProxyLogs /></ToastProvider>
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+      expect(apiMock.getProxyLogsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ brand: 'OpenAI' }), expect.any(AbortSignal),
+      );
+      expect(apiMock.getProxyLogsMeta).toHaveBeenLastCalledWith(
+        expect.objectContaining({ brand: 'OpenAI' }), expect.any(AbortSignal),
+      );
+      const selector = () => root.root.findAllByType(ModernSelect).find((node) => node.props.placeholder === '全部上游类别')!;
+      expect(selector().props.value).toBe('OpenAI');
+      await act(async () => { selector().props.onChange('Moonshot'); });
+      await flushMicrotasks();
+      expect(apiMock.getProxyLogsQuery).toHaveBeenLastCalledWith(
+        expect.objectContaining({ brand: 'Moonshot', offset: 0 }), expect.any(AbortSignal),
+      );
+      expect(apiMock.getProxyLogsMeta).toHaveBeenLastCalledWith(
+        expect.objectContaining({ brand: 'Moonshot' }), expect.any(AbortSignal),
+      );
+      const reset = root.root.find((node) => node.type === 'button' && collectText(node) === '清空筛选');
+      await act(async () => { reset.props.onClick(); });
+      await flushMicrotasks();
+      expect(selector().props.value).toBe('');
+      expect(apiMock.getProxyLogsQuery.mock.calls.at(-1)?.[0]).not.toHaveProperty('brand');
+      expect(apiMock.getProxyLogsMeta.mock.calls.at(-1)?.[0]).not.toHaveProperty('brand');
+    } finally {
+      await act(async () => { root?.unmount(); });
     }
   });
 
