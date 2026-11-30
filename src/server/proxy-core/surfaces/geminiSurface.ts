@@ -4,8 +4,9 @@ import { fetch } from 'undici';
 import { config, resolveProxyStreamIdleTimeoutMs } from '../../config.js';
 import { formatUtcSqlDateTime } from '../../services/localTimeService.js';
 import { parseProxyUsage } from '../../services/proxyUsageParser.js';
+import { requestRoutingReferenceCostWarmup } from '../../services/modelPricingService.js';
 import { isModelAllowedByPolicyOrAllowedRoutes } from '../../services/downstreamApiKeyService.js';
-import { resolveUpstreamGroupRate } from '../../services/upstreamGroupRateResolver.js';
+import { resolveUpstreamGroupRate, requestUpstreamGroupRateWarmup } from '../../services/upstreamGroupRateResolver.js';
 import { tokenRouter } from '../../services/tokenRouter.js';
 import { resolveChannelProxyUrl, withSiteRecordProxyRequestInit } from '../../services/siteProxy.js';
 import * as routeRefreshWorkflow from '../../services/routeRefreshWorkflow.js';
@@ -869,6 +870,34 @@ export async function geminiProxyRoute(app: FastifyInstance) {
       }
 
       excludeChannelIds.push(selected.channel.id);
+      // Fire-and-forget: the log row needs the group multiplier and the spend,
+      // both of which read per-account pricing metadata. Warm it while the
+      // upstream call is in flight so the post-response billing pass resolves
+      // from memory instead of fetching on the response path — this is exactly
+      // what made earlier non-streaming rows show "-" in the rate column while
+      // streaming ones (whose account had chat traffic) looked fine.
+      try {
+        requestUpstreamGroupRateWarmup({
+          site: { id: selected.site.id },
+          account: { id: selected.account.id },
+          token: {
+            tokenGroup: (selected as { token?: { tokenGroup?: string | null } | null }).token?.tokenGroup ?? null,
+          },
+        });
+      } catch {
+        // Warmup is best effort.
+      }
+      try {
+        requestRoutingReferenceCostWarmup({
+          site: { id: selected.site.id, url: selected.site.url, platform: selected.site.platform },
+          account: { id: selected.account.id },
+          modelName: selected.actualModel || requestedModel,
+          promptTokens: 1,
+          completionTokens: 1,
+        });
+      } catch {
+        // Warmup is best effort.
+      }
       await safeUpdateSurfaceProxyDebugSelection(debugTrace, {
         stickySessionKey,
         stickyHitChannelId,
