@@ -32,6 +32,7 @@ import type { UsageCollectionConfig, UsageOverview } from '../server/shared/upst
 import type { IntelligenceSettings, IntelligenceTarget, IntelligenceKeyPolicy, IntelligenceLog } from '../server/contracts/intelligenceProbe.js';
 import type {
   ProfitDbConfigView,
+  ProfitDbFields,
   ProfitDbTestResult,
   ProfitDimensions,
   ProfitMode,
@@ -697,9 +698,9 @@ export const api = {
   getProfitScope: () => request('/api/profit/scope') as Promise<{ groupIds: number[]; userIds: number[] }>,
   saveProfitScope: (scope: { groupIds: number[]; userIds: number[] }) => request('/api/profit/scope', { method: 'PUT', body: JSON.stringify(scope) }) as Promise<{ groupIds: number[]; userIds: number[] }>,
   getProfitDbConfig: () => request('/api/profit/db-config') as Promise<ProfitDbConfigView>,
-  saveProfitDbConfig: (dsn: string) => request('/api/profit/db-config', { method: 'PUT', body: JSON.stringify({ dsn }) }) as Promise<ProfitDbConfigView>,
+  saveProfitDbConfig: (fields: ProfitDbFields) => request('/api/profit/db-config', { method: 'PUT', body: JSON.stringify(fields) }) as Promise<ProfitDbConfigView>,
   clearProfitDbConfig: () => request('/api/profit/db-config', { method: 'DELETE' }) as Promise<ProfitDbConfigView>,
-  testProfitDbConfig: (dsn?: string) => request('/api/profit/db-config/test', { method: 'POST', body: JSON.stringify(dsn ? { dsn } : {}) }) as Promise<ProfitDbTestResult>,
+  testProfitDbConfig: (fields?: ProfitDbFields) => request('/api/profit/db-config/test', { method: 'POST', body: JSON.stringify(fields ?? {}) }) as Promise<ProfitDbTestResult>,
   // Sites
   getSites: () => request('/api/sites'),
   getSite: (id: number) => request(`/api/sites/${id}`),

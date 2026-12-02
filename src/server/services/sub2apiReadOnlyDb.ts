@@ -50,14 +50,54 @@ export function normalizeDsn(raw: unknown): string | null {
   return isPostgresUrl(trimmed) ? trimmed : null;
 }
 
-export function describeDsn(dsn: string): { host: string | null; database: string | null } {
+export function describeDsn(dsn: string): { host: string | null; port: string | null; database: string | null; user: string | null } {
   try {
     const url = new URL(dsn);
-    const database = url.pathname.replace(/^\//, '');
-    return { host: url.host || null, database: database || null };
+    let user: string | null = null;
+    try {
+      user = url.username ? decodeURIComponent(url.username) : null;
+    } catch {
+      user = url.username || null;
+    }
+    return {
+      host: url.hostname || null,
+      port: url.port || null,
+      database: url.pathname.replace(/^\//, '') || null,
+      user,
+    };
   } catch {
-    return { host: null, database: null };
+    return { host: null, port: null, database: null, user: null };
   }
+}
+
+/**
+ * Assemble a DSN from the form fields.
+ *
+ * Credentials are percent-encoded: a password containing `@`, `/` or `:` is
+ * ordinary in the wild and would otherwise be parsed as part of the host.
+ */
+export function buildDsn(fields: { host: string; port?: string; database: string; user: string; password: string }): string | null {
+  const host = (fields.host || '').trim();
+  const database = (fields.database || '').trim();
+  const user = (fields.user || '').trim();
+  const port = (fields.port || '').trim();
+  if (!host || !database || !user) return null;
+  if (port && !/^\d{1,5}$/.test(port)) return null;
+
+  const credentials = `${encodeURIComponent(user)}:${encodeURIComponent(fields.password || '')}`;
+  const authority = `${credentials}@${host}${port ? `:${port}` : ''}`;
+  return `postgres://${authority}/${encodeURIComponent(database)}`;
+}
+
+/** Rebuild a DSN that keeps the stored password but changes the other fields. */
+export function replaceDsnParts(storedDsn: string, fields: { host: string; port?: string; database: string; user: string }): string | null {
+  let password = '';
+  try {
+    password = decodeURIComponent(new URL(storedDsn).password || '');
+  } catch {
+    return null;
+  }
+  return buildDsn({ ...fields, password });
 }
 
 /**
@@ -93,8 +133,28 @@ export async function readDbConfig(): Promise<ReadOnlyDbConfig | null> {
   return { dsn, updatedAt: typeof updatedAt === 'string' ? updatedAt : '' };
 }
 
-export async function saveDbConfig(rawDsn: unknown): Promise<ProfitDbConfigView> {
-  const dsn = normalizeDsn(rawDsn);
+export async function saveDbConfig(input: unknown): Promise<ProfitDbConfigView> {
+  const body = (input ?? {}) as Record<string, unknown>;
+  const stored = await readDbConfig();
+
+  let dsn: string | null;
+  if (typeof body.dsn === 'string' && body.dsn.trim()) {
+    // Advanced path: a full connection string wins when supplied.
+    dsn = normalizeDsn(body.dsn);
+  } else {
+    const fields = {
+      host: String(body.host ?? ''),
+      port: String(body.port ?? ''),
+      database: String(body.database ?? ''),
+      user: String(body.user ?? ''),
+    };
+    const password = typeof body.password === 'string' ? body.password : '';
+    // An empty password keeps the stored one, so editing the host does not
+    // require re-typing a secret the UI never shows.
+    dsn = password === '' && stored
+      ? replaceDsnParts(stored.dsn, fields)
+      : buildDsn({ ...fields, password });
+  }
   if (!dsn) throw new Error('invalid-dsn');
 
   await upsertSetting(SETTING_KEY, {
@@ -113,9 +173,18 @@ export async function clearDbConfig(): Promise<ProfitDbConfigView> {
 
 export async function describeDbConfig(): Promise<ProfitDbConfigView> {
   const config = await readDbConfig();
-  if (!config) return { configured: false, host: null, database: null, updatedAt: null };
-  const { host, database } = describeDsn(config.dsn);
-  return { configured: true, host, database, updatedAt: config.updatedAt || null };
+  if (!config) {
+    return { configured: false, host: null, port: null, database: null, user: null, updatedAt: null };
+  }
+  const parts = describeDsn(config.dsn);
+  return {
+    configured: true,
+    host: parts.host,
+    port: parts.port,
+    database: parts.database,
+    user: parts.user,
+    updatedAt: config.updatedAt || null,
+  };
 }
 
 async function closePool(): Promise<void> {
@@ -214,6 +283,37 @@ export async function testDsnConnection(rawDsn: unknown): Promise<ProfitDbTestRe
       serverVersion: null,
       tables: { usageLogs: false, groups: false, users: false },
       detail: 'invalid-dsn',
+    };
+  }
+  return probeDsn(dsn);
+}
+
+/**
+ * Probe the form fields before they are saved.
+ *
+ * An empty password falls back to the stored one, so re-testing after a host
+ * change does not require the secret.
+ */
+export async function testDbFields(input: unknown): Promise<ProfitDbTestResult> {
+  const body = (input ?? {}) as Record<string, unknown>;
+  const stored = await readDbConfig();
+  const fields = {
+    host: String(body.host ?? ''),
+    port: String(body.port ?? ''),
+    database: String(body.database ?? ''),
+    user: String(body.user ?? ''),
+  };
+  const password = typeof body.password === 'string' ? body.password : '';
+  const dsn = password === '' && stored
+    ? replaceDsnParts(stored.dsn, fields)
+    : buildDsn({ ...fields, password });
+  if (!dsn) {
+    return {
+      status: 'error',
+      latencyMs: null,
+      serverVersion: null,
+      tables: { usageLogs: false, groups: false, users: false },
+      detail: 'invalid-fields',
     };
   }
   return probeDsn(dsn);

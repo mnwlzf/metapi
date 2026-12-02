@@ -136,10 +136,22 @@ export type ProfitOverview = {
 /** One platform connection: a single sub2api database. */
 export type ProfitDbConfigView = {
   configured: boolean;
-  /** Host and database only — credentials are never echoed back. */
+  /** Host, port, database and user are shown back; the password never is. */
   host: string | null;
+  port: string | null;
   database: string | null;
+  user: string | null;
   updatedAt: string | null;
+};
+
+/** The five fields the connection form edits. */
+export type ProfitDbFields = {
+  host: string;
+  port: string;
+  database: string;
+  user: string;
+  /** Empty means "keep the stored password". */
+  password: string;
 };
 
 export type ProfitDbTestResult = {

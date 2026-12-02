@@ -8,6 +8,7 @@ import {
   describeDbConfig,
   saveDbConfig,
   testDbConnection,
+  testDbFields,
   testDsnConnection,
 } from '../../services/sub2apiReadOnlyDb.js';
 import type { ProfitMode } from '../../shared/profit.js';
@@ -73,7 +74,9 @@ export async function profitRoutes(app: FastifyInstance) {
   app.put('/api/profit/db-config', { preHandler: [mutationGuard] }, async (request, reply) => {
     const body = (request.body || {}) as Record<string, unknown>;
     try {
-      return await saveDbConfig(body.dsn);
+      // The service owns DSN assembly, so it receives the whole body: either a
+      // full `dsn` or the five form fields.
+      return await saveDbConfig(body);
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       return reply.code(400).send({ message: message === 'invalid-dsn' ? 'invalid-dsn' : 'save-failed' });
@@ -84,8 +87,10 @@ export async function profitRoutes(app: FastifyInstance) {
 
   app.post('/api/profit/db-config/test', { preHandler: [mutationGuard] }, async (request) => {
     const body = (request.body || {}) as Record<string, unknown>;
-    // Test the candidate DSN when supplied, otherwise the stored one.
+    // A full connection string wins; otherwise test the form fields, falling back
+    // to the stored config when nothing was entered.
     if (typeof body.dsn === 'string' && body.dsn.trim()) return testDsnConnection(body.dsn);
+    if (body.host || body.database || body.user) return testDbFields(body);
     return testDbConnection();
   });
 }

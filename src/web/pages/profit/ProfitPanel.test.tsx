@@ -86,7 +86,7 @@ beforeEach(() => {
   mocks.mobile = false;
   mocks.overview.mockResolvedValue(overview());
   mocks.dimensions.mockResolvedValue({ status: 'ok', groups: [{ groupId: 7, name: 'mine', platform: null, status: null }], users: [], truncated: false });
-  mocks.dbConfig.mockResolvedValue({ configured: true, host: 'db:5432', database: 'sub2api', updatedAt: null });
+  mocks.dbConfig.mockResolvedValue({ configured: true, host: 'db', port: '5432', database: 'sub2api', user: 'metapi_ro', updatedAt: null });
   mocks.scope.mockResolvedValue({ groupIds: [], userIds: [] });
   mocks.saveScope.mockResolvedValue({ groupIds: [], userIds: [] });
 });
@@ -159,12 +159,16 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(bodyText()).toContain('尚未选择归属分组');
   });
 
-  it('offers a single connection form, not a per-site list', async () => {
+  it('offers a single five-field connection form, not a per-site list', async () => {
     await mount('/profit?tab=connection');
     const text = bodyText();
     expect(text).toContain('下游平台连接');
     expect(text).toContain('已配置');
     expect(text).toContain('需要 PostgreSQL 只读账号');
+    // Credentials are separate fields; the password is never rendered back.
+    const labels = renderer!.root.findAllByType('input').map((node) => node.props['aria-label']);
+    expect(labels).toEqual(expect.arrayContaining(['主机', '端口', '数据库', '用户名', '密码']));
+    expect(renderer!.root.findAllByType('input').some((node) => node.props.value === 'metapi_ro')).toBe(true);
   });
 
   it('shows an error banner when the overview request fails, and can retry', async () => {

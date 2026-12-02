@@ -136,7 +136,17 @@ describe('profit API adapters', () => {
     expect(mocks.save).not.toHaveBeenCalled();
   });
 
-  it('tests the stored DSN when no candidate is supplied', async () => {
+  it('accepts the five connection fields as well as a full DSN', async () => {
+    const instance = await app();
+    mocks.save.mockResolvedValue({ configured: true, host: 'db', port: '5432', database: 'sub2api', user: 'ro', updatedAt: 'x' });
+    const fields = { host: 'db', port: '5432', database: 'sub2api', user: 'ro', password: 'pw' };
+    const response = await instance.inject({ method: 'PUT', url: '/api/profit/db-config', payload: fields });
+    expect(response.statusCode).toBe(200);
+    // The route hands the fields to the service, which owns DSN assembly.
+    expect(mocks.save).toHaveBeenCalledWith(fields);
+  });
+
+  it('tests stored DSN when no candidate is supplied', async () => {
     const instance = await app();
     mocks.testStored.mockResolvedValue({ status: 'unconfigured', latencyMs: null, serverVersion: null, tables: { usageLogs: false, groups: false, users: false } });
     const response = await instance.inject({ method: 'POST', url: '/api/profit/db-config/test', payload: {} });

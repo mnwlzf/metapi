@@ -2320,4 +2320,8 @@ export const zhToEnSupplemental: Record<string, string> = {
   '该平台暂无分组': 'This platform has no groups yet',
   '该平台暂无用户': 'This platform has no users yet',
   '该日已使用本地归档数据（下游平台可能已清理日志），明细仍可查看。': 'This day comes from this installation\'s archive because the downstream platform may have deleted its logs; the breakdown is still available.',
+  '主机': 'Host',
+  '数据库': 'Database',
+  '只读账号的密码': 'Password of the read-only account',
+  '密码已保存，留空表示保持不变': 'Password saved; leave blank to keep it',
 };
