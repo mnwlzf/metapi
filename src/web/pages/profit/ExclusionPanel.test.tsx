@@ -115,6 +115,37 @@ describe('exclusion config page', () => {
     expect(mocks.save).toHaveBeenCalledWith([]);
   });
 
+  it('accepts a user id the catalog does not know, so a fresh user can be excluded up front', async () => {
+    await mount();
+
+    const input = renderer!.root.findAllByType('input').find((node) => node.props['aria-label'] === '用户 ID');
+    expect(input).toBeDefined();
+    await act(async () => { input!.props.onChange({ target: { value: '99' } }); });
+    const add = renderer!.root.findAllByType('button').find((node) => textOf(node) === '添加');
+    await act(async () => { add!.props.onClick(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(mocks.save).toHaveBeenCalledWith([
+      { groupId: 7, userId: 5 },
+      { groupId: 7, userId: 99 },
+    ]);
+  });
+
+  it('keeps a group that left the platform catalog configurable', async () => {
+    mocks.workspace.mockResolvedValue(workspace({
+      groups: [{ groupId: 7, name: 'mine', platform: null, status: null }],
+      users: [],
+      exclusions: [{ groupId: 12, userId: 4 }],
+    }));
+
+    await mount();
+
+    // The saved pair outlives its group, so the group stays listed and selected.
+    expect(bodyText()).toContain('#12');
+    expect(bodyText()).toContain('目录外');
+    expect(bodyText()).toContain('#4');
+  });
+
   it('explains the missing connection instead of pretending to have groups', async () => {
     mocks.workspace.mockResolvedValue({
       status: 'unconfigured',

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   settleUsageDay: vi.fn(),
   config: vi.fn(),
   records: vi.fn(),
+  scope: vi.fn(),
 }));
 
 vi.mock('../db/index.js', () => ({
@@ -29,6 +30,7 @@ vi.mock('./profitDayStore.js', () => ({
   readProfitDay: mocks.readProfitDay,
   writeProfitDay: mocks.writeProfitDay,
 }));
+vi.mock('./profitScopeStore.js', () => ({ readProfitScope: mocks.scope }));
 vi.mock('./downstreamUsageService.js', () => ({ fetchDownstreamDay: mocks.fetchDownstreamDay }));
 vi.mock('./usageCollectionService.js', () => ({ settleUsageDay: mocks.settleUsageDay }));
 vi.mock('./usageCollectionStore.js', () => ({
@@ -71,6 +73,7 @@ describe('profit downstream scope and archive', () => {
       { accountId: 11, siteId: 1, siteName: 'site-1', status: 'settled', amount: 10, asOf: `${YESTERDAY}T16:30:00.000Z` },
     ]);
     mocks.fetchDownstreamDay.mockResolvedValue({ ok: true, rows: GRAIN });
+    mocks.scope.mockResolvedValue({ groupIds: [], exclusions: [] });
   });
 
   it('counts only the claimed groups and reports what it excluded', async () => {
@@ -87,6 +90,27 @@ describe('profit downstream scope and archive', () => {
     ]);
     // Users are only listed inside the claimed scope.
     expect(overview.users.map((user) => user.userName)).toEqual(['u9']);
+  });
+
+  it('applies the saved exclusions to every day when the caller passes none', async () => {
+    mocks.scope.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 7, userId: 9 }] });
+
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+
+    // The saved list is a standing decision, not a per-request filter.
+    expect(overview.filters.exclusions).toEqual([{ groupId: 7, userId: 9 }]);
+    expect(overview.downstream.amount).toBe(0);
+    expect(overview.downstream.excludedByUser).toBe(30);
+  });
+
+  it('lets an explicit list win over the saved one', async () => {
+    mocks.scope.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 7, userId: 9 }] });
+
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7], exclusions: [] });
+
+    expect(overview.filters.exclusions).toEqual([]);
+    expect(overview.downstream.amount).toBe(30);
+    expect(overview.downstream.excludedByUser).toBe(0);
   });
 
   it('refuses to report a total when no group is claimed', async () => {

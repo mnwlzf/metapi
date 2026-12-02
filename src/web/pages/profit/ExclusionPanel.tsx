@@ -42,6 +42,8 @@ export default function ExclusionPanel() {
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [manualId, setManualId] = useState('');
+  const [manualError, setManualError] = useState('');
   const savingRef = useRef(false);
   const pickedDefault = useRef(false);
 
@@ -68,10 +70,15 @@ export default function ExclusionPanel() {
 
   // Open on the group that already carries exclusions, else the first one.
   useEffect(() => {
-    if (pickedDefault.current || !data || data.status !== 'ok' || groups.length === 0) return;
+    if (pickedDefault.current || !data || data.status !== 'ok') return;
+    const known = groups.find((group) => data.exclusions.some((pair) => pair.groupId === group.groupId));
+    const extra = data.exclusions
+      .map((pair) => pair.groupId)
+      .find((groupId) => !groups.some((group) => group.groupId === groupId));
+    const first = known?.groupId ?? extra ?? groups[0]?.groupId ?? null;
+    if (first === null) return;
     pickedDefault.current = true;
-    const withPairs = groups.find((group) => data.exclusions.some((pair) => pair.groupId === group.groupId));
-    setActiveGroupId((withPairs ?? groups[0]).groupId);
+    setActiveGroupId(first);
   }, [data, groups]);
 
   const countedIds = useMemo(() => new Set(data?.groupIds ?? []), [data]);
@@ -81,7 +88,18 @@ export default function ExclusionPanel() {
     return counts;
   }, [exclusions]);
 
-  const activeGroup: ProfitGroupOption | null = groups.find((group) => group.groupId === activeGroupId) ?? null;
+  // A saved pair can outlive the catalog (a group removed on the platform). It
+  // stays listed so it can still be inspected and removed instead of lingering
+  // invisibly in the settings row.
+  const catalogIds = useMemo(() => new Set(groups.map((group) => group.groupId)), [groups]);
+  const extraGroupIds = useMemo(() => [...new Set(exclusions.map((pair) => pair.groupId))]
+    .filter((groupId) => !catalogIds.has(groupId))
+    .sort((left, right) => left - right), [exclusions, catalogIds]);
+
+  const activeGroup: ProfitGroupOption | null = groups.find((group) => group.groupId === activeGroupId)
+    ?? (activeGroupId !== null && extraGroupIds.includes(activeGroupId)
+      ? { groupId: activeGroupId, name: `#${activeGroupId}`, platform: null, status: null }
+      : null);
   const groupPairs = exclusions.filter((pair) => pair.groupId === activeGroupId);
   const excludedUserIds = new Set(groupPairs.map((pair) => pair.userId));
   const knownUserIds = new Set(users.map((user) => user.userId));
@@ -91,11 +109,16 @@ export default function ExclusionPanel() {
     ? groupPairs.filter((pair) => !knownUserIds.has(pair.userId))
     : [];
 
-  const visibleGroups = useMemo(() => {
+  const groupList = useMemo(() => {
     const needle = groupSearch.trim().toLowerCase();
-    if (!needle) return groups;
-    return groups.filter((group) => group.name.toLowerCase().includes(needle) || String(group.groupId).includes(needle));
-  }, [groups, groupSearch]);
+    const catalog = groups
+      .filter((group) => !needle || group.name.toLowerCase().includes(needle) || String(group.groupId).includes(needle))
+      .map((group) => ({ ...group, extra: false as const }));
+    const extra = extraGroupIds
+      .filter((groupId) => !needle || String(groupId).includes(needle))
+      .map((groupId) => ({ groupId, name: `#${groupId}`, platform: null, status: null, extra: true as const }));
+    return [...catalog, ...extra];
+  }, [groups, extraGroupIds, groupSearch]);
 
   async function commit(next: ProfitExclusion[]) {
     const previous = exclusions;
@@ -133,6 +156,27 @@ export default function ExclusionPanel() {
     void commit(exclusions.filter((pair) => pair.groupId !== activeGroupId));
   }
 
+  /**
+   * A user id that the catalog cannot offer — a deleted account, or one created
+   * after the list was read — still has to be excludable, otherwise "no usage
+   * record yet" quietly becomes "cannot be configured".
+   */
+  function addManualUser() {
+    if (activeGroupId === null) return;
+    const parsed = Number(manualId.trim());
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+      setManualError(tr('请输入正整数 ID'));
+      return;
+    }
+    if (excludedUserIds.has(parsed)) {
+      setManualError(tr('该用户已在排除名单中'));
+      return;
+    }
+    setManualError('');
+    setManualId('');
+    void commit([...exclusions, { groupId: activeGroupId, userId: parsed }]);
+  }
+
   const saveState = saving
     ? tr('保存中…')
     : error
@@ -145,7 +189,7 @@ export default function ExclusionPanel() {
     <div className="excl-header-text">
       <p className="excl-eyebrow">PROFIT · EXCLUSIONS</p>
       <h2 className="excl-title">{tr('用户排除配置')}</h2>
-      <p className="excl-subtitle">{tr('按分组排除用户：被排除的用户不计入该分组的下游消费。')}</p>
+      <p className="excl-subtitle">{tr('按分组保存排除名单：对所有日期生效，分组有没有消费都能配置。')}</p>
     </div>
     <div className="excl-header-actions">
       <span className={`excl-save${saving ? ' is-saving' : ''}${error ? ' is-error' : ''}`} role="status">{saveState}</span>
@@ -191,10 +235,10 @@ export default function ExclusionPanel() {
       <input className="input" type="search" value={groupSearch} aria-label={tr('搜索分组')}
         placeholder={tr('搜索分组名称或 ID')} onChange={(event) => setGroupSearch(event.target.value)} />
     </div>
-    {visibleGroups.length === 0
+    {groupList.length === 0
       ? <p className="excl-pane-empty">{tr('没有匹配的分组')}</p>
       : <ul className="excl-group-list" role="listbox" aria-label={tr('分组列表')}>
-        {visibleGroups.map((group) => {
+        {groupList.map((group) => {
           const excluded = excludedCounts.get(group.groupId) ?? 0;
           const claimed = countedIds.has(group.groupId);
           const selected = group.groupId === activeGroupId;
@@ -206,7 +250,11 @@ export default function ExclusionPanel() {
                 <span className="excl-group-meta">#{group.groupId}{group.platform ? ` · ${group.platform}` : ''}</span>
               </span>
               <span className="excl-group-tags">
-                {claimed ? <span className="excl-tag is-claimed">{tr('已归属')}</span> : <span className="excl-tag">{tr('未归属')}</span>}
+                {group.extra
+                  ? <span className="excl-tag is-extra">{tr('目录外')}</span>
+                  : claimed
+                    ? <span className="excl-tag is-claimed">{tr('已归属')}</span>
+                    : <span className="excl-tag">{tr('未归属')}</span>}
                 {excluded > 0 ? <span className="excl-tag is-excluded">{tr('已排除 {n}').replace('{n}', String(excluded))}</span> : null}
               </span>
             </button>
@@ -250,15 +298,31 @@ export default function ExclusionPanel() {
       ? <p className="excl-hint">{tr('该分组尚未归属。排除会立即保存，但要等它在盈亏分析里被勾选为归属后才影响金额。')}</p>
       : null}
 
+    {activeGroup && !catalogIds.has(activeGroup.groupId)
+      ? <p className="excl-hint">{tr('该分组已不在平台目录中，仍可继续配置或清空已有的排除记录。')}</p>
+      : null}
+
     <div className="excl-search">
       <input className="input" type="search" value={userSearch} aria-label={tr('搜索用户')}
         placeholder={tr('搜索用户名或邮箱')} onChange={(event) => setUserSearch(event.target.value)} />
     </div>
 
+    {activeGroup
+      ? <div className="excl-manual">
+        <input className="input" type="number" min={1} inputMode="numeric" value={manualId}
+          aria-label={tr('用户 ID')} placeholder={tr('用户 ID')}
+          onChange={(event) => { setManualId(event.target.value); setManualError(''); }} />
+        <button type="button" className="btn btn-ghost btn-outline" disabled={saving} onClick={addManualUser}>
+          {tr('添加')}
+        </button>
+      </div>
+      : null}
+    {manualError ? <p className="excl-manual-error" role="alert">{manualError}</p> : null}
+
     {!activeGroup
       ? <p className="excl-pane-empty">{tr('先选择一个分组')}</p>
       : users.length === 0
-        ? <p className="excl-pane-empty">{debouncedSearch ? tr('没有匹配的用户') : tr('该平台还没有用户')}</p>
+        ? <p className="excl-pane-empty">{debouncedSearch ? tr('没有匹配的用户') : tr('该平台还没有用户，可用上方输入框直接填用户 ID')}</p>
         : <ul className="excl-user-list">{userRows}</ul>}
 
     {orphans.length > 0
@@ -274,7 +338,11 @@ export default function ExclusionPanel() {
       : null}
 
     <footer className="excl-pane-foot">
-      <span>{data.truncated ? tr('用户较多，仅列出前 1000 个，请用搜索缩小范围。') : tr('排除按“分组 × 用户”保存，同一用户在其他分组不受影响。')}</span>
+      <span>
+        {data.truncated
+          ? tr('用户较多，仅列出前 1000 个，请用搜索缩小范围。')
+          : tr('排除按“分组 × 用户”保存，作为全局默认对所有日期生效。')}
+      </span>
     </footer>
   </section>;
 
@@ -282,7 +350,7 @@ export default function ExclusionPanel() {
     <span>{tr('分组')}</span>
     <select className="input" value={activeGroupId ?? ''} aria-label={tr('选择分组')}
       onChange={(event) => setActiveGroupId(Number(event.target.value))}>
-      {groups.map((group) => <option key={group.groupId} value={group.groupId}>{group.name}</option>)}
+      {groupList.map((group) => <option key={group.groupId} value={group.groupId}>{group.name}</option>)}
     </select>
   </label>;
 

@@ -13,6 +13,7 @@ import type {
 } from '../shared/profit.js';
 import { fetchDownstreamDay, type DownstreamUsageRow } from './downstreamUsageService.js';
 import { readProfitDay, writeProfitDay, type ProfitDayGrainRow, type ProfitDayRecord } from './profitDayStore.js';
+import { readProfitScope } from './profitScopeStore.js';
 import { getUsageCollectionConfig, listUsageCollectedRecords } from './usageCollectionStore.js';
 import { shiftUsageDay, usageDay, zonedDayEndUtc } from './usageCollectionPolicy.js';
 import { settleUsageDay } from './usageCollectionService.js';
@@ -66,7 +67,10 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   const mode: ProfitMode = query.mode === 'settled' ? 'settled' : 'today';
   const day = mode === 'today' ? today : clampSettledDay(parseDay(query.day), today);
   const groupIds = normalizeIds(query.groupIds);
-  const exclusions = normalizeExclusions(query.exclusions);
+  // The saved list is the global default: a caller that says nothing about pairs
+  // gets the operator's standing decisions, so they hold for every day instead of
+  // being re-entered per view. An explicit list still wins.
+  const exclusions = normalizeExclusions(query.exclusions ?? (await readProfitScope()).exclusions);
   const closed = day < today;
 
   const sites = await loadSites();

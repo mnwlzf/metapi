@@ -66,7 +66,9 @@ export async function profitRoutes(app: FastifyInstance) {
         mode,
         day: typeof query.day === 'string' ? query.day : undefined,
         groupIds: parseIds(query.groupIds),
-        exclusions: parseExclusions(query.excludePairs),
+        // Absent means "use the saved exclusions"; only an explicit list overrides
+        // them, so the standing config is never lost by simply opening a link.
+        exclusions: typeof query.excludePairs === 'string' ? parseExclusions(query.excludePairs) : undefined,
       });
     } catch (error) {
       return reply.code(500).send({ message: error instanceof Error ? error.message : 'profit-overview-failed' });
