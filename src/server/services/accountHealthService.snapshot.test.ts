@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { closeTestDbAndRemoveDir } from '../test-fixtures/testDbTeardown.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -34,12 +35,12 @@ describe('setAccountRuntimeHealth drops the cached accounts snapshot', () => {
     setAccountRuntimeHealth = healthModule.setAccountRuntimeHealth;
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     if (previousDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previousDataDir;
     if (previousVitestEnv === undefined) delete process.env.VITEST;
     else process.env.VITEST = previousVitestEnv;
-    rmSync(dataDir, { recursive: true, force: true });
+    await closeTestDbAndRemoveDir(dataDir);
   });
 
   it('clears the accounts snapshot so the next poll rebuilds from the database', async () => {

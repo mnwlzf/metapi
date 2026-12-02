@@ -695,6 +695,9 @@ function pushDefaultImportedToken(
     source: 'legacy',
     enabled: true,
     isDefault: true,
+    // Legacy sources carry no probe history: not blocked, not manually disabled.
+    intelligenceBlocked: false,
+    manualDisabled: false,
     createdAt,
     updatedAt,
   });
@@ -900,6 +903,8 @@ function buildAllApiHubV2AccountsSection(data: RawBackupData): {
       valueScore: 0,
       status: asBoolean(row.disabled, false) ? 'disabled' : 'active',
       isPinned: false,
+      // Imported accounts start unblocked: probe state is not part of this format.
+      intelligenceBlocked: false,
       sortOrder: section.accounts.length,
       checkinEnabled: credentialMode === 'session' ? asBoolean(checkin.autoCheckInEnabled, true) : false,
       lastCheckinAt: null,
@@ -951,6 +956,7 @@ function buildAllApiHubV2AccountsSection(data: RawBackupData): {
       valueScore: 0,
       status: 'active',
       isPinned: false,
+      intelligenceBlocked: false,
       sortOrder: section.accounts.length,
       checkinEnabled: false,
       lastCheckinAt: null,
@@ -1084,6 +1090,7 @@ function buildAccountsSectionFromRefBackup(data: RawBackupData): AccountsBackupS
       valueScore: 0,
       status: asBoolean(item.disabled, false) ? 'disabled' : 'active',
       isPinned: false,
+      intelligenceBlocked: false,
       sortOrder: accounts.length,
       checkinEnabled: asBoolean(checkin.autoCheckInEnabled, true),
       lastCheckinAt: null,
@@ -1104,6 +1111,8 @@ function buildAccountsSectionFromRefBackup(data: RawBackupData): AccountsBackupS
         source: 'legacy',
         enabled: true,
         isDefault: true,
+        intelligenceBlocked: false,
+        manualDisabled: false,
         createdAt,
         updatedAt,
       });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { closeTestDbAndRemoveDir } from '../test-fixtures/testDbTeardown.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq, sql } from 'drizzle-orm';
@@ -42,9 +43,7 @@ describe('siteApiKeyMigrationService insert boundary', () => {
   });
 
   afterAll(async () => {
-    if (dataDir) {
-      rmSync(dataDir, { recursive: true, force: true });
-    }
+    await closeTestDbAndRemoveDir(dataDir);
     delete process.env.DATA_DIR;
   });
 

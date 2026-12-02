@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { closeTestDbAndRemoveDir } from '../../test-fixtures/testDbTeardown.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
@@ -53,7 +54,7 @@ describe('site deletion connection cascade', () => {
     await app.close();
     if (previousDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previousDataDir;
-    rmSync(dataDir, { recursive: true, force: true });
+    await closeTestDbAndRemoveDir(dataDir);
   });
 
   it('removes account/token/availability/channel rows and invalidates cached connections immediately', async () => {

@@ -9,6 +9,7 @@ type InsertHelpersModule = typeof import('./insertHelpers.js');
 describe('insert helpers', () => {
   let db: DbModule['db'];
   let schema: DbModule['schema'];
+  let closeDbConnections: DbModule['closeDbConnections'];
   let insertHelpers: InsertHelpersModule;
   let dataDir = '';
 
@@ -19,6 +20,7 @@ describe('insert helpers', () => {
     const dbModule = await import('./index.js');
     db = dbModule.db;
     schema = dbModule.schema;
+    closeDbConnections = dbModule.closeDbConnections;
     insertHelpers = await import('./insertHelpers.js');
   });
 
@@ -26,10 +28,12 @@ describe('insert helpers', () => {
     await db.delete(schema.sites).run();
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    // Windows keeps the SQLite file locked until the connection closes.
+    await closeDbConnections?.();
     delete process.env.DATA_DIR;
     if (dataDir) {
-      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 

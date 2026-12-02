@@ -202,7 +202,9 @@ describe('updateCenterOtaService', () => {
     }
   });
 
-  it('detects app-root writability', () => {
+  // POSIX semantics only: Windows has no equivalent of a read-only directory
+  // mode, so the probe cannot observe the difference there.
+  it.skipIf(process.platform === 'win32')('detects app-root writability', () => {
     const root = makeTempRoot();
     const readonlyRoot = makeTempRoot();
     try {
@@ -216,7 +218,8 @@ describe('updateCenterOtaService', () => {
     }
   });
 
-  it('generates a syntactically valid elevation script with escaped paths', () => {
+  // The generated script is a POSIX shell script; `sh -n` needs a POSIX shell.
+  it.skipIf(process.platform === 'win32')('generates a syntactically valid elevation script with escaped paths', () => {
     const dir = makeTempDir();
     try {
       const script = generateHostApplyScript({

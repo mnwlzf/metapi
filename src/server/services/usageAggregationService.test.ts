@@ -11,6 +11,7 @@ type ProjectorModule = typeof import('./usageAggregationService.js');
 describe('usageAggregationService', () => {
   let db: DbModule['db'];
   let schema: DbModule['schema'];
+  let closeDbConnections: DbModule['closeDbConnections'];
   let runUsageAggregationProjectionPass: ProjectorModule['runUsageAggregationProjectionPass'];
   let requestUsageAggregatesRecompute: ProjectorModule['requestUsageAggregatesRecompute'];
   let dataDir = '';
@@ -26,6 +27,7 @@ describe('usageAggregationService', () => {
     const projectorModule = await import('./usageAggregationService.js');
     db = dbModule.db;
     schema = dbModule.schema;
+    closeDbConnections = dbModule.closeDbConnections;
     runUsageAggregationProjectionPass = projectorModule.runUsageAggregationProjectionPass;
     requestUsageAggregatesRecompute = projectorModule.requestUsageAggregatesRecompute;
   });
@@ -40,13 +42,16 @@ describe('usageAggregationService', () => {
     await db.delete(schema.sites).run();
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    // Windows keeps the SQLite file locked until the connection closes, so the
+    // temp directory cannot be removed first.
+    await closeDbConnections();
     if (previousDataDir === undefined) {
       delete process.env.DATA_DIR;
     } else {
       process.env.DATA_DIR = previousDataDir;
     }
-    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it('projects proxy logs into day/hour/model aggregates and supports recompute requests', async () => {

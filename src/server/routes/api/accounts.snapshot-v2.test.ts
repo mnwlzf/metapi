@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { closeTestDbAndRemoveDir } from '../../test-fixtures/testDbTeardown.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -52,7 +53,7 @@ describe('accounts snapshot v2', () => {
     } else {
       process.env.DATA_DIR = previousDataDir;
     }
-    rmSync(dataDir, { recursive: true, force: true });
+    await closeTestDbAndRemoveDir(dataDir);
   });
 
   it('returns accounts and sites in one snapshot payload', async () => {

@@ -1318,6 +1318,9 @@ describe('selectSurfaceChannelForAttempt', () => {
       estimatedCost: 0.42,
       billingDetails: { source: 'pricing-test' },
       upstreamPath: '/v1/responses',
+      // Persisted per row since the group-rate snapshot landed; the upstream
+      // publishes no rate here, so the row records "unknown", never 1x.
+      tokenGroupRate: null,
     });
     expect(result).toEqual({
       resolvedUsage: {

@@ -67,7 +67,9 @@ function collectEdges(): Map<string, string[]> {
 /** Layer pairs that exist today. A new pair means a new architectural direction. */
 const ALLOWED_EDGES = [
   'db -> shared',
-  'proxy-core -> db',
+  // `proxy-core -> db` was recorded here but no proxy-core module imports the
+  // database any more; keeping the entry would allow a direction the layer
+  // contract explicitly avoids (proxy-core orchestrates, it does not persist).
   'proxy-core -> services',
   'proxy-core -> shared',
   'proxy-core -> transformers',

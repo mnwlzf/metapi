@@ -59,6 +59,9 @@ const BOOTSTRAP_OWNED_LEGACY_COLUMNS = [
   'downstream_api_keys.model_mappings',
   'downstream_api_keys.allowed_site_ids',
   'downstream_api_keys.allowed_credential_refs',
+  // The bootstrap shim backfills this column when an older SQLite file lacks
+  // it; without the allowlist entry the guard rejects its own shim at startup.
+  'downstream_api_keys.min_upstream_rate',
   'route_channels.request_override_rules',
   'proxy_logs.billing_details',
   'proxy_logs.is_stream',

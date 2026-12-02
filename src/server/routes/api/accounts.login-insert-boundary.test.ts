@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { closeTestDbAndRemoveDir } from '../../test-fixtures/testDbTeardown.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -67,9 +68,7 @@ describe('accounts login insert boundary', () => {
 
   afterAll(async () => {
     await app.close();
-    if (dataDir) {
-      rmSync(dataDir, { recursive: true, force: true });
-    }
+    await closeTestDbAndRemoveDir(dataDir);
     delete process.env.DATA_DIR;
   });
 

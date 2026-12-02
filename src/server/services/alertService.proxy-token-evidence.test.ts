@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { closeTestDbAndRemoveDir } from '../test-fixtures/testDbTeardown.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -47,10 +48,10 @@ describe('proxy token expiry with persisted success evidence', () => {
     await db.update(schema.accounts).set({ status: 'active' }).run();
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     vi.restoreAllMocks();
     delete process.env.DATA_DIR;
-    rmSync(dataDir, { recursive: true, force: true });
+    await closeTestDbAndRemoveDir(dataDir);
   });
 
   async function addSuccess(tokenId: number | null = 229, createdAt = '2026-11-10 07:44:19', owner = accountId) {

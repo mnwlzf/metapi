@@ -50,14 +50,16 @@ function uniqueModels(rows: Array<{ modelName: string }>) {
 }
 
 async function loadCredentials(): Promise<Credential[]> {
-  const [accounts, tokens, models, tokenModels, states] = await Promise.all([
+  const [accounts, tokens, models, tokenModels, stateRows] = await Promise.all([
     db.select().from(schema.accounts).innerJoin(schema.sites, eq(schema.accounts.siteId, schema.sites.id)).all(),
     db.select().from(schema.accountTokens).all(),
     db.select({ accountId: schema.modelAvailability.accountId, modelName: schema.modelAvailability.modelName }).from(schema.modelAvailability).all(),
     db.select({ tokenId: schema.tokenModelAvailability.tokenId, modelName: schema.tokenModelAvailability.modelName }).from(schema.tokenModelAvailability).all(),
     db.select().from(schema.intelligenceProbeKeys).all(),
   ]);
-  const stateMap = new Map(states.map((row) => [row.id, row]));
+  // `db.select()` resolves to `any` on the dialect union, and `any ?? null`
+  // widens to `{} | null`, which is not a `State | null`. Type the rows here.
+  const stateMap = new Map<string, State>((stateRows as State[]).map((row) => [row.id, row]));
   const output: Credential[] = [];
   for (const { accounts: account, sites: site } of accounts) {
     // OAuth/session credentials cannot be handed to a public bearer-key test.
