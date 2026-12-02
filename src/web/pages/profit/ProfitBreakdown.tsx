@@ -85,9 +85,13 @@ export function ProfitGroupTable({ groups, total, isMobile, onToggleGroup }: Com
   );
 }
 
+/**
+ * Per group × user rows: exclusion is decided for a pair, so the same account can
+ * be excluded in one group and still count in another.
+ */
 export function ProfitUserTable({ users, total, isMobile, onToggleUser }: Common & {
   users: ProfitUserRow[];
-  onToggleUser: (userId: number) => void;
+  onToggleUser: (groupId: number, userId: number) => void;
 }) {
   if (users.length === 0) {
     return <div className="profit-empty">{tr('所选范围内没有用户消费记录。')}</div>;
@@ -97,11 +101,16 @@ export function ProfitUserTable({ users, total, isMobile, onToggleUser }: Common
       <div className="profit-card-list">
         {users.map((row) => (
           <MobileCard
-            key={row.userId}
+            key={`${row.groupId}:${row.userId}`}
             title={row.userName}
+            subtitle={row.groupName || `#${row.groupId}`}
             headerActions={(
               <label className="profit-scope-toggle">
-                <input type="checkbox" checked={!row.excluded} onChange={() => onToggleUser(row.userId)} />
+                <input
+                  type="checkbox"
+                  checked={!row.excluded}
+                  onChange={() => onToggleUser(row.groupId, row.userId)}
+                />
                 <span>{tr('计入')}</span>
               </label>
             )}
@@ -120,6 +129,7 @@ export function ProfitUserTable({ users, total, isMobile, onToggleUser }: Common
         <thead>
           <tr>
             <th>{tr('计入')}</th>
+            <th>{tr('分组')}</th>
             <th>{tr('用户')}</th>
             <th>{tr('下游消费')}</th>
             <th>{tr('请求数')}</th>
@@ -128,15 +138,16 @@ export function ProfitUserTable({ users, total, isMobile, onToggleUser }: Common
         </thead>
         <tbody>
           {users.map((row) => (
-            <tr key={row.userId} className={row.excluded ? 'is-excluded' : undefined}>
+            <tr key={`${row.groupId}:${row.userId}`} className={row.excluded ? 'is-excluded' : undefined}>
               <td>
                 <input
                   type="checkbox"
                   checked={!row.excluded}
-                  aria-label={`${row.userName} ${tr('计入')}`}
-                  onChange={() => onToggleUser(row.userId)}
+                  aria-label={`${row.groupName} ${row.userName} ${tr('计入')}`}
+                  onChange={() => onToggleUser(row.groupId, row.userId)}
                 />
               </td>
+              <td>{row.groupName || `#${row.groupId}`}</td>
               <td>{row.userName}</td>
               <td className="profit-amount">{money(row.downstream)}</td>
               <td>{count(row.requests)}</td>

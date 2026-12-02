@@ -62,9 +62,9 @@ export type ProfitDownstream = {
    */
   excluded: number;
   /**
-   * Spend inside the claimed groups that was dropped because the user is on the
-   * exclusion list — for example the operator's own account, whose usage costs
-   * nothing and must not be booked as revenue.
+   * Spend inside the claimed groups that was dropped because the group×user pair
+   * is on the exclusion list — for example the operator's own account in a group
+   * whose usage costs nothing and must not be booked as revenue.
    */
   excludedByUser: number;
   configured: boolean;
@@ -105,12 +105,21 @@ export type ProfitGroupRow = {
 };
 
 export type ProfitUserRow = {
+  /** The group this row belongs to: exclusions are decided per group × user. */
+  groupId: number;
+  groupName: string;
   userId: number;
   userName: string;
   downstream: number;
   requests: number;
-  /** Whether this user's spend is dropped from the downstream figure. */
+  /** Whether this group × user pair is dropped from the downstream figure. */
   excluded: boolean;
+};
+
+/** One excluded group × user pair. */
+export type ProfitExclusion = {
+  groupId: number;
+  userId: number;
 };
 
 export type ProfitTotals = {
@@ -137,8 +146,8 @@ export type ProfitOverview = {
   notices: ProfitNotice[];
   filters: {
     groupIds: number[];
-    /** Users whose spend is dropped from the downstream figure. */
-    excludeUserIds: number[];
+    /** Group × user pairs whose spend is dropped from the downstream figure. */
+    exclusions: ProfitExclusion[];
   };
 };
 

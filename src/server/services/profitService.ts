@@ -1,6 +1,7 @@
 import { db, schema } from '../db/index.js';
 import type {
   ProfitDownstream,
+  ProfitExclusion,
   ProfitGroupRow,
   ProfitMode,
   ProfitNotice,
@@ -44,8 +45,8 @@ export type ProfitQuery = {
   day?: string;
   groupIds?: number[];
   userIds?: number[];
-  /** Users whose spend is dropped from the downstream figure. */
-  excludeUserIds?: number[];
+  /** Group × user pairs dropped from the downstream figure. */
+  exclusions?: ProfitExclusion[];
 };
 
 type SiteRow = { id: number; name: string; platform: string; status: string };
@@ -65,7 +66,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   const mode: ProfitMode = query.mode === 'settled' ? 'settled' : 'today';
   const day = mode === 'today' ? today : clampSettledDay(parseDay(query.day), today);
   const groupIds = normalizeIds(query.groupIds);
-  const excludeUserIds = normalizeIds(query.excludeUserIds);
+  const exclusions = normalizeExclusions(query.exclusions);
   const closed = day < today;
 
   const sites = await loadSites();
@@ -75,7 +76,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     ? await buildSettledUpstream(day, sites, archive)
     : await buildTodayUpstream(day, timeZone, sites);
 
-  const downstream = await buildDownstream({ day, timeZone, groupIds, excludeUserIds, archive });
+  const downstream = await buildDownstream({ day, timeZone, groupIds, exclusions, archive });
 
   const notices = buildNotices(mode, upstream, downstream, sites.length);
   const profit = buildProfit(mode, upstream, downstream.summary);
@@ -91,7 +92,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     groups: downstream.groups,
     users: downstream.users,
     notices,
-    filters: { groupIds, excludeUserIds },
+    filters: { groupIds, exclusions },
   };
 
   // The archive always stores the complete grain: both the group scope and the
@@ -117,6 +118,22 @@ function normalizeIds(value: number[] | undefined): number[] {
     if (Number.isSafeInteger(item) && item > 0) seen.add(item);
   }
   return [...seen].sort((left, right) => left - right);
+}
+
+function normalizeExclusions(value: ProfitExclusion[] | undefined): ProfitExclusion[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Map<string, ProfitExclusion>();
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const groupId = Number(item.groupId);
+    const userId = Number(item.userId);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) continue;
+    if (!Number.isSafeInteger(userId) || userId <= 0) continue;
+    seen.set(`${groupId}:${userId}`, { groupId, userId });
+  }
+  return [...seen.values()].sort((left, right) => (
+    left.groupId - right.groupId || left.userId - right.userId
+  ));
 }
 
 async function loadSites(): Promise<SiteRow[]> {
@@ -298,8 +315,8 @@ type DownstreamInput = {
   day: string;
   timeZone: string;
   groupIds: number[];
-  /** Users dropped from the downstream figure, e.g. the operator's own account. */
-  excludeUserIds: number[];
+  /** Group × user pairs dropped from the downstream figure. */
+  exclusions: ProfitExclusion[];
   archive: ProfitDayRecord | null;
 };
 
@@ -325,12 +342,14 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
   const rows = grain.rows;
   const hasScope = input.groupIds.length > 0;
   const scope = new Set(input.groupIds);
-  const excludedUsers = new Set(input.excludeUserIds);
+  // Exclusions are per pair: the same account can be mine in one group and a
+  // paying customer in another.
+  const excludedPairs = new Set(input.exclusions.map((pair) => `${pair.groupId}:${pair.userId}`));
 
   const totalAll = rows.reduce((sum, row) => sum + row.downstream, 0);
 
   const groupMap = new Map<number | null, ProfitGroupRow>();
-  const userMap = new Map<number, ProfitUserRow>();
+  const userMap = new Map<string, ProfitUserRow>();
   let scopedAmount = 0;
   let scopedRequests = 0;
   let inScopeAll = 0;
@@ -338,7 +357,9 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
 
   for (const row of rows) {
     const inScope = hasScope && row.groupId !== null && scope.has(row.groupId);
-    const userExcluded = excludedUsers.has(row.userId);
+    const groupKey = row.groupId ?? 0;
+    const pairKey = `${groupKey}:${row.userId}`;
+    const userExcluded = excludedPairs.has(pairKey);
 
     if (inScope) {
       inScopeAll += row.downstream;
@@ -348,9 +369,11 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
         scopedAmount += row.downstream;
         scopedRequests += row.requests;
       }
-      // Excluded users stay in the list, flagged, so the decision can be undone
+      // Excluded pairs stay in the list, flagged, so the decision can be undone
       // from the same table.
-      const user = userMap.get(row.userId) ?? {
+      const user = userMap.get(pairKey) ?? {
+        groupId: groupKey,
+        groupName: row.groupName || (row.groupId === null ? '' : `#${row.groupId}`),
         userId: row.userId,
         userName: row.userName || `#${row.userId}`,
         downstream: 0,
@@ -360,7 +383,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
       user.downstream += row.downstream;
       user.requests += row.requests;
       user.excluded = userExcluded;
-      userMap.set(row.userId, user);
+      userMap.set(pairKey, user);
     }
 
     // The group list always shows every group with spend, so the operator can see

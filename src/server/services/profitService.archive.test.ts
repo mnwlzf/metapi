@@ -130,17 +130,46 @@ describe('profit downstream scope and archive', () => {
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
 
-  it('drops an excluded user from the revenue and reports what was dropped', async () => {
-    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7], excludeUserIds: [9] });
+  it('drops an excluded group × user pair from the revenue and reports what was dropped', async () => {
+    const overview = await getProfitOverview({
+      mode: 'settled',
+      day: YESTERDAY,
+      groupIds: [7],
+      exclusions: [{ groupId: 7, userId: 9 }],
+    });
 
     // The grain is fetched whole; exclusion is applied when interpreting it.
     expect(mocks.fetchDownstreamDay).toHaveBeenCalledWith({ day: YESTERDAY, timeZone: TIME_ZONE });
     expect(overview.downstream.amount).toBe(0);
     expect(overview.downstream.excludedByUser).toBe(30);
-    expect(overview.users.map((user) => [user.userName, user.excluded])).toEqual([['u9', true]]);
+    expect(overview.users.map((user) => [user.groupId, user.userName, user.excluded]))
+      .toEqual([[7, 'u9', true]]);
     // The archive still stores the complete day, so the exclusion can be undone later.
     const written = mocks.writeProfitDay.mock.calls[0]?.[0] as ProfitDayRecord;
     expect(written.rows).toHaveLength(2);
+  });
+
+  it('only excludes the pair, not the same user in another claimed group', async () => {
+    // The same account is mine in group 7 but a paying customer in group 8.
+    mocks.fetchDownstreamDay.mockResolvedValue({
+      ok: true,
+      rows: [
+        { groupId: 7, groupName: 'mine', userId: 9, userName: 'u9', downstream: 30, requests: 300 },
+        { groupId: 8, groupName: 'mine-too', userId: 9, userName: 'u9', downstream: 12, requests: 120 },
+      ],
+    });
+
+    const overview = await getProfitOverview({
+      mode: 'settled',
+      day: YESTERDAY,
+      groupIds: [7, 8],
+      exclusions: [{ groupId: 7, userId: 9 }],
+    });
+
+    // Group 8's spend survives even though the user id matches.
+    expect(overview.downstream.amount).toBe(12);
+    expect(overview.downstream.excludedByUser).toBe(30);
+    expect(overview.users.map((user) => [user.groupId, user.excluded])).toEqual([[7, true], [8, false]]);
   });
 
   it('never archives today', async () => {

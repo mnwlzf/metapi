@@ -77,15 +77,16 @@ describe('profit API adapters', () => {
     expect(response.json().notices[0].code).toBe('downstream-db-unconfigured');
   });
 
-  it('parses the scope and day filters and passes them through once', async () => {
+  it('parses the scope, the pair exclusions and the day and passes them through once', async () => {
     const instance = await app();
     mocks.overview.mockResolvedValue(UNCONFIGURED);
-    await instance.inject('/api/profit/overview?mode=settled&day=2026-12-01&groupIds=3,4&excludeUserIds=5,5');
+    await instance.inject('/api/profit/overview?mode=settled&day=2026-12-01&groupIds=3,4&excludePairs=7:9,7:9,8:10,bad');
     expect(mocks.overview).toHaveBeenCalledWith({
       mode: 'settled',
       day: '2026-12-01',
       groupIds: [3, 4],
-      excludeUserIds: [5],
+      // Duplicates collapse, malformed pairs are dropped.
+      exclusions: [{ groupId: 7, userId: 9 }, { groupId: 8, userId: 10 }],
     });
   });
 
@@ -170,18 +171,22 @@ describe('profit API adapters', () => {
     expect(response.json()).toEqual({ status: 'unconfigured', detail: undefined, groups: [], users: [], truncated: false });
   });
 
-  it('reads and writes the declared group scope', async () => {
+  it('reads and writes the declared scope with its pair exclusions', async () => {
     const instance = await app();
-    mocks.readScope.mockResolvedValue({ groupIds: [7], excludeUserIds: [] });
-    expect((await instance.inject('/api/profit/scope')).json()).toEqual({ groupIds: [7], excludeUserIds: [] });
+    const scope = { groupIds: [7], exclusions: [{ groupId: 7, userId: 9 }] };
+    mocks.readScope.mockResolvedValue(scope);
+    expect((await instance.inject('/api/profit/scope')).json()).toEqual(scope);
 
-    mocks.saveScope.mockResolvedValue({ groupIds: [7, 9], excludeUserIds: [3] });
+    mocks.saveScope.mockResolvedValue({ groupIds: [7, 9], exclusions: [{ groupId: 9, userId: 3 }] });
     const response = await instance.inject({
       method: 'PUT',
       url: '/api/profit/scope',
-      payload: { groupIds: [7, 9], excludeUserIds: [3] },
+      payload: { groupIds: [7, 9], exclusions: [{ groupId: 9, userId: 3 }] },
     });
     expect(response.statusCode).toBe(200);
-    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], excludeUserIds: [3] });
+    expect(mocks.saveScope).toHaveBeenCalledWith({
+      groupIds: [7, 9],
+      exclusions: [{ groupId: 9, userId: 3 }],
+    });
   });
 });

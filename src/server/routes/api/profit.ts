@@ -36,6 +36,24 @@ function parseIds(value: unknown): number[] {
   return [...ids];
 }
 
+/** `groupId:userId,groupId:userId` — exclusions are per group × user pair. */
+function parseExclusions(value: unknown): { groupId: number; userId: number }[] {
+  const raw = Array.isArray(value) ? value : [value];
+  const pairs = new Map<string, { groupId: number; userId: number }>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    for (const part of item.split(',')) {
+      const [left, right] = part.split(':');
+      const groupId = Number(left);
+      const userId = Number(right);
+      if (!Number.isSafeInteger(groupId) || groupId <= 0) continue;
+      if (!Number.isSafeInteger(userId) || userId <= 0) continue;
+      pairs.set(`${groupId}:${userId}`, { groupId, userId });
+    }
+  }
+  return [...pairs.values()];
+}
+
 export async function profitRoutes(app: FastifyInstance) {
   const mutationGuard = createRateLimitGuard({ bucket: 'profit-mutations', max: 20, windowMs: 60_000 });
 
@@ -47,7 +65,7 @@ export async function profitRoutes(app: FastifyInstance) {
         mode,
         day: typeof query.day === 'string' ? query.day : undefined,
         groupIds: parseIds(query.groupIds),
-        excludeUserIds: parseIds(query.excludeUserIds),
+        exclusions: parseExclusions(query.excludePairs),
       });
     } catch (error) {
       return reply.code(500).send({ message: error instanceof Error ? error.message : 'profit-overview-failed' });

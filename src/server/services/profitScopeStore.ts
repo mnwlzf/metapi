@@ -1,37 +1,69 @@
 import { eq } from 'drizzle-orm';
 import { db, schema } from '../db/index.js';
 import { upsertSetting } from '../db/upsertSetting.js';
+import type { ProfitExclusion } from '../shared/profit.js';
 
 /**
  * The operator's declared downstream scope.
  *
  * The downstream platform is shared with other sellers, so "which groups are
- * mine" is not a view filter — it is the definition of the revenue side. The user
- * list is an **exclusion** list: inside the claimed groups every user counts
- * except those named here, which is how the operator's own account (usage that
- * costs nothing and must not be booked as revenue) stays out.
+ * mine" is not a view filter — it is the definition of the revenue side.
  *
- * Storing it means the page opens on the right numbers and a new day is archived
- * against the same definition without re-selecting anything.
+ * Exclusions are **group × user** pairs, not a user list: an account can be the
+ * operator's own inside one group (usage that costs nothing and must not be
+ * booked as revenue) while still being a paying customer in another group. A
+ * plain user list cannot express that.
+ *
+ * Storing the scope means the page opens on the right numbers and a new day is
+ * interpreted against the same definition without re-selecting anything.
  */
 
 const SETTING_KEY = 'profit_scope';
 
 export type ProfitScope = {
   groupIds: number[];
-  excludeUserIds: number[];
+  exclusions: ProfitExclusion[];
 };
 
-const EMPTY: ProfitScope = { groupIds: [], excludeUserIds: [] };
+const EMPTY: ProfitScope = { groupIds: [], exclusions: [] };
+
+function toId(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
 
 function normalizeIds(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<number>();
   for (const item of value) {
-    const parsed = typeof item === 'number' ? item : Number(item);
-    if (Number.isSafeInteger(parsed) && parsed > 0) seen.add(parsed);
+    const id = toId(item);
+    if (id !== null) seen.add(id);
   }
   return [...seen].sort((left, right) => left - right);
+}
+
+/** Accepts `{groupId, userId}` objects and tolerates a `"7:9"` string form. */
+function normalizeExclusions(value: unknown): ProfitExclusion[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Map<string, ProfitExclusion>();
+  for (const item of value) {
+    let groupId: number | null = null;
+    let userId: number | null = null;
+    if (typeof item === 'string') {
+      const [left, right] = item.split(':');
+      groupId = toId(left);
+      userId = toId(right);
+    } else if (item && typeof item === 'object') {
+      const record = item as Record<string, unknown>;
+      groupId = toId(record.groupId);
+      userId = toId(record.userId);
+    }
+    if (groupId === null || userId === null) continue;
+    seen.set(`${groupId}:${userId}`, { groupId, userId });
+  }
+  return [...seen.values()].sort((left, right) => (
+    left.groupId - right.groupId || left.userId - right.userId
+  ));
 }
 
 export async function readProfitScope(): Promise<ProfitScope> {
@@ -45,9 +77,9 @@ export async function readProfitScope(): Promise<ProfitScope> {
     const parsed = JSON.parse(row.value) as Record<string, unknown>;
     return {
       groupIds: normalizeIds(parsed.groupIds),
-      // `userIds` is the pre-exclusion key; treat it as an exclusion list so an
-      // already-saved scope keeps behaving the same way after the rename.
-      excludeUserIds: normalizeIds(parsed.excludeUserIds ?? parsed.userIds),
+      // A legacy user-only exclusion list cannot be mapped to pairs without the
+      // groups it applied to, so it is dropped: silence beats a guessed scope.
+      exclusions: normalizeExclusions(parsed.exclusions),
     };
   } catch {
     return EMPTY;
@@ -58,7 +90,7 @@ export async function saveProfitScope(input: unknown): Promise<ProfitScope> {
   const raw = (input ?? {}) as Record<string, unknown>;
   const scope: ProfitScope = {
     groupIds: normalizeIds(raw.groupIds),
-    excludeUserIds: normalizeIds(raw.excludeUserIds ?? raw.userIds),
+    exclusions: normalizeExclusions(raw.exclusions),
   };
   await upsertSetting(SETTING_KEY, scope);
   return scope;

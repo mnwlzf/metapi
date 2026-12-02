@@ -4,7 +4,7 @@ import { api } from '../../api.js';
 import ResponsiveFilterPanel from '../../components/ResponsiveFilterPanel.js';
 import { useIsMobile } from '../../components/useIsMobile.js';
 import { tr } from '../../i18n.js';
-import type { ProfitGroupOption, ProfitNotice, ProfitOverview, ProfitUserOption } from '../../../server/shared/profit.js';
+import type { ProfitExclusion, ProfitGroupOption, ProfitNotice, ProfitOverview } from '../../../server/shared/profit.js';
 import ScopeDrawer, { type ScopeOption } from './ScopeDrawer.js';
 import ProfitSummary, { ProfitSiteTable } from './ProfitSummary.js';
 import { ProfitGroupTable, ProfitUserTable } from './ProfitBreakdown.js';
@@ -14,8 +14,10 @@ import {
   count,
   dayInZone,
   joinIds,
+  joinPairs,
   money,
   parseIds,
+  parsePairs,
   parseProfitTab,
   shiftDay,
   tabMode,
@@ -48,20 +50,26 @@ export default function ProfitPanel() {
   const [loading, setLoading] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [groups, setGroups] = useState<ProfitGroupOption[]>([]);
-  const [users, setUsers] = useState<ProfitUserOption[]>([]);
   const [scopeReady, setScopeReady] = useState(false);
   const scopeBootstrapped = useRef(false);
 
   const tab = parseProfitTab(params.get('tab'));
   const day = params.get('day') || '';
   const groupIds = useMemo(() => parseIds(params.get('groupIds')), [params]);
-  const excludeUserIds = useMemo(() => parseIds(params.get('excludeUserIds')), [params]);
+  const exclusions = useMemo(() => parsePairs(params.get('excludePairs')), [params]);
 
-  const merge = useCallback((next: Record<string, string | number[] | undefined>) => {
+  const merge = useCallback((next: Record<string, string | number[] | ProfitExclusion[] | undefined>) => {
     const merged = new URLSearchParams(params);
     for (const [key, value] of Object.entries(next)) {
-      const text = Array.isArray(value) ? joinIds(value) : value;
-      if (text) merged.set(key, String(text));
+      let text: string;
+      if (Array.isArray(value)) {
+        text = value.length > 0 && typeof value[0] === 'object'
+          ? joinPairs(value as ProfitExclusion[])
+          : joinIds(value as number[]);
+      } else {
+        text = value ?? '';
+      }
+      if (text) merged.set(key, text);
       else merged.delete(key);
     }
     setParams(merged, { replace: true });
@@ -75,10 +83,10 @@ export default function ProfitPanel() {
     void (async () => {
       try {
         const scope = await api.getProfitScope();
-        if (scope.groupIds.length > 0) {
+        if (scope.groupIds.length > 0 || scope.exclusions.length > 0) {
           merge({
             groupIds: scope.groupIds,
-            excludeUserIds: scope.excludeUserIds.length > 0 ? scope.excludeUserIds : undefined,
+            excludePairs: scope.exclusions,
           });
         }
       } catch {
@@ -98,7 +106,7 @@ export default function ProfitPanel() {
         mode: tabMode(tab),
         day: tab === 'settled' && day ? day : undefined,
         groupIds,
-        excludeUserIds,
+        exclusions,
       });
       setData(overview);
     } catch (caught) {
@@ -106,7 +114,7 @@ export default function ProfitPanel() {
     } finally {
       setLoading(false);
     }
-  }, [tab, day, groupIds, excludeUserIds]);
+  }, [tab, day, groupIds, exclusions]);
 
   useEffect(() => {
     if (!scopeReady) return;
@@ -122,27 +130,26 @@ export default function ProfitPanel() {
         const dimensions = await api.getProfitDimensions();
         if (cancelled) return;
         setGroups(dimensions.groups ?? []);
-        setUsers(dimensions.users ?? []);
       } catch {
-        if (!cancelled) { setGroups([]); setUsers([]); }
+        if (!cancelled) setGroups([]);
       }
     })();
     return () => { cancelled = true; };
   }, [tab]);
 
   // The drawer commits once per confirm, so one write per change is enough.
-  const persistScope = useCallback((next: { groupIds: number[]; excludeUserIds: number[] }) => {
+  const persistScope = useCallback((next: { groupIds: number[]; exclusions: ProfitExclusion[] }) => {
     void api.saveProfitScope(next).catch(() => undefined);
   }, []);
 
   const setGroupScope = useCallback((next: number[]) => {
     merge({ groupIds: next });
-    persistScope({ groupIds: next, excludeUserIds });
-  }, [merge, persistScope, excludeUserIds]);
+    persistScope({ groupIds: next, exclusions });
+  }, [merge, persistScope, exclusions]);
 
-  const setUserExclusions = useCallback((next: number[]) => {
-    merge({ excludeUserIds: next });
-    persistScope({ groupIds, excludeUserIds: next });
+  const setExclusions = useCallback((next: ProfitExclusion[]) => {
+    merge({ excludePairs: next });
+    persistScope({ groupIds, exclusions: next });
   }, [merge, persistScope, groupIds]);
 
   const toggleGroup = useCallback((groupId: number) => {
@@ -152,11 +159,13 @@ export default function ProfitPanel() {
       : [...groupIds, groupId].sort((left, right) => left - right));
   }, [groupIds, setGroupScope]);
 
-  const toggleUserExclusion = useCallback((userId: number) => {
-    setUserExclusions(excludeUserIds.includes(userId)
-      ? excludeUserIds.filter((id) => id !== userId)
-      : [...excludeUserIds, userId].sort((left, right) => left - right));
-  }, [excludeUserIds, setUserExclusions]);
+  /** Exclusions are per pair: the same account can be mine in one group only. */
+  const togglePairExclusion = useCallback((groupId: number, userId: number) => {
+    const exists = exclusions.some((pair) => pair.groupId === groupId && pair.userId === userId);
+    setExclusions(exists
+      ? exclusions.filter((pair) => !(pair.groupId === groupId && pair.userId === userId))
+      : [...exclusions, { groupId, userId }]);
+  }, [exclusions, setExclusions]);
 
   // Spend per option, so a group or user can be judged by money instead of by name.
   const groupOptions: ScopeOption[] = useMemo(() => {
@@ -177,22 +186,6 @@ export default function ProfitPanel() {
       .map(([id, amount]) => ({ id, label: `#${id}`, meta: undefined, amount }));
     return [...fromPlatform, ...spendOnly];
   }, [groups, data]);
-
-  const userOptions: ScopeOption[] = useMemo(() => {
-    const spend = new Map<number, number>();
-    for (const row of data?.users ?? []) spend.set(row.userId, row.downstream);
-    const known = new Set(users.map((user) => user.userId));
-    const fromPlatform = users.map((user) => ({
-      id: user.userId,
-      label: user.name,
-      meta: user.email || undefined,
-      amount: spend.get(user.userId) ?? null,
-    }));
-    const spendOnly = [...spend.entries()]
-      .filter(([id]) => !known.has(id))
-      .map(([id, amount]) => ({ id, label: `#${id}`, meta: undefined, amount }));
-    return [...fromPlatform, ...spendOnly];
-  }, [users, data]);
 
   const labelFor = (options: ScopeOption[], id: number) => (
     options.find((option) => option.id === id)?.label ?? `#${id}`
@@ -265,23 +258,19 @@ export default function ProfitPanel() {
         </div>
       </div>
 
-      <div className="profit-filter-field">
-        <span className="profit-filter-label">{tr('排除用户')}</span>
-        <div className="profit-filter-control">
-          {chips(excludeUserIds, userOptions, (id) => toggleUserExclusion(id), tr('用户'))}
-          <ScopeDrawer
-            title={tr('排除用户')}
-            triggerLabel={tr('排除用户')}
-            options={userOptions}
-            selected={excludeUserIds}
-            onConfirm={setUserExclusions}
-            emptyText={configured ? tr('该平台暂无用户') : tr('未配置下游数据库，暂无用户')}
-            searchPlaceholder={tr('搜索用户')}
-            isMobile={isMobile}
-            placeholder={tr('不排除')}
-          />
+      {exclusions.length > 0 && (
+        <div className="profit-filter-field">
+          <span className="profit-filter-label">{tr('用户排除')}</span>
+          <div className="profit-filter-control">
+            <span className="profit-chip-more">
+              {exclusions.length} {tr('组内用户')}
+            </span>
+            <button type="button" className="btn btn-ghost" onClick={() => setExclusions([])}>
+              {tr('恢复全部')}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {tab === 'settled' && (
         <label className="profit-day-field">
@@ -295,11 +284,11 @@ export default function ProfitPanel() {
         </label>
       )}
 
-      {(scoped || excludeUserIds.length > 0) && (
+      {(scoped || exclusions.length > 0) && (
         <button
           type="button"
           className="btn btn-ghost profit-filter-reset"
-          onClick={() => { merge({ groupIds: [], excludeUserIds: [] }); persistScope({ groupIds: [], excludeUserIds: [] }); }}
+          onClick={() => { merge({ groupIds: [], excludePairs: [] }); persistScope({ groupIds: [], exclusions: [] }); }}
         >
           {tr('全部清除')}
         </button>
@@ -420,7 +409,7 @@ export default function ProfitPanel() {
                 users={data.users}
                 total={data.downstream.amount}
                 isMobile={isMobile}
-                onToggleUser={toggleUserExclusion}
+                onToggleUser={togglePairExclusion}
               />
             </section>
           )}

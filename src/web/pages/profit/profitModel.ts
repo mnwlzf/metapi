@@ -60,6 +60,25 @@ export function joinIds(ids: number[]): string {
   return ids.join(',');
 }
 
+/** URL form of exclusions: `groupId:userId,groupId:userId`. */
+export function parsePairs(value: string | null | undefined): Array<{ groupId: number; userId: number }> {
+  if (!value) return [];
+  const seen = new Map<string, { groupId: number; userId: number }>();
+  for (const part of value.split(',')) {
+    const [left, right] = part.split(':');
+    const groupId = Number(left);
+    const userId = Number(right);
+    if (!Number.isSafeInteger(groupId) || groupId <= 0) continue;
+    if (!Number.isSafeInteger(userId) || userId <= 0) continue;
+    seen.set(`${groupId}:${userId}`, { groupId, userId });
+  }
+  return [...seen.values()];
+}
+
+export function joinPairs(pairs: Array<{ groupId: number; userId: number }>): string {
+  return pairs.map((pair) => `${pair.groupId}:${pair.userId}`).join(',');
+}
+
 export function parseIds(value: string | null | undefined): number[] {
   if (!value) return [];
   const seen = new Set<number>();

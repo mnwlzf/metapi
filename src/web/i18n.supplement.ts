@@ -2340,4 +2340,7 @@ export const zhToEnSupplemental: Record<string, string> = {
   '归属分组内默认全部计入；取消勾选该用户，他的消费就不算进下游收入（例如自己的账号）。': 'Everyone in the claimed groups counts by default; untick a user to drop their spend from downstream revenue (for example your own account).',
   '排除用户': 'Exclude users',
   '计入': 'Counted',
+  '恢复全部': 'Restore all',
+  '用户排除': 'User exclusions',
+  '组内用户': 'group × user pairs',
 };
