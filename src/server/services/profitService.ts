@@ -1,7 +1,6 @@
 import { db, schema } from '../db/index.js';
 import type {
   ProfitDownstream,
-  ProfitDownstreamSite,
   ProfitGroupRow,
   ProfitMode,
   ProfitNotice,
@@ -11,26 +10,30 @@ import type {
   ProfitUpstreamStatus,
   ProfitUserRow,
 } from '../shared/profit.js';
-import { fetchDownstreamDay } from './downstreamUsageService.js';
-import { readProfitDay, writeProfitDay, type ProfitDayRecord } from './profitDayStore.js';
+import { fetchDownstreamDay, type DownstreamUsageRow } from './downstreamUsageService.js';
+import { readProfitDay, writeProfitDay, type ProfitDayGrainRow, type ProfitDayRecord } from './profitDayStore.js';
 import { getUsageCollectionConfig, listUsageCollectedRecords } from './usageCollectionStore.js';
 import { shiftUsageDay, usageDay, zonedDayEndUtc } from './usageCollectionPolicy.js';
 import { settleUsageDay } from './usageCollectionService.js';
 
 /**
- * The profit workspace: one page that answers "did today (or that day) actually
- * make money".
+ * The profit workspace: one page that answers "did that day actually make money".
  *
- * Upstream and downstream come from different systems with different clocks, so
- * this module never hides that:
+ * The two sides are different shapes on purpose:
  *
- *  - a **settled** day re-queries each site's daily aggregate after the day
- *    closed, which is idempotent and therefore exact;
- *  - **today** is a moving target: upstream lags its last collection, so the
- *    result carries a best/worst-case range instead of a single confident number.
+ *  - **上游** is metapi's own sites: this installation pays each of them, so the
+ *    cost is per site and always covers everything it consumes.
+ *  - **下游** is one shared platform. Its total spend includes other sellers, so
+ *    the operator declares which of its groups are theirs; only spend inside those
+ *    groups counts as revenue. The excluded remainder is reported, never hidden.
  *
- * Unknown is always `null`. Nothing here ever substitutes zero for "we did not
- * look", because that is exactly what turns a data gap into a fake profit.
+ * Upstream and downstream also have different clocks. A **settled** day re-queries
+ * each site's daily aggregate after the day closed (idempotent, therefore exact)
+ * and is copied into this installation's own store so it survives the downstream
+ * platform's log retention. **Today** is a moving target and carries a range.
+ *
+ * Unknown is always `null`. Nothing here substitutes zero for "we did not look",
+ * because that is exactly what turns a data gap into a fake profit.
  */
 
 const SUPPORTED_PLATFORM = 'sub2api';
@@ -39,7 +42,6 @@ const MAX_HISTORY_DAYS = 31;
 export type ProfitQuery = {
   mode: ProfitMode;
   day?: string;
-  siteIds?: number[];
   groupIds?: number[];
   userIds?: number[];
 };
@@ -58,30 +60,23 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   const timeZone = config.timeZone || 'Asia/Shanghai';
   const today = usageDay(new Date(), timeZone);
 
-  const settledDay = parseDay(query.day);
   const mode: ProfitMode = query.mode === 'settled' ? 'settled' : 'today';
-  const day = mode === 'today' ? today : clampSettledDay(settledDay, today);
-
-  const siteIds = normalizeIds(query.siteIds);
+  const day = mode === 'today' ? today : clampSettledDay(parseDay(query.day), today);
   const groupIds = normalizeIds(query.groupIds);
   const userIds = normalizeIds(query.userIds);
+  const closed = day < today;
 
-  const sites = await loadSites(siteIds);
-  const filtered = groupIds.length > 0 || userIds.length > 0;
-  // A closed day that was already archived is served from our own copy: the
-  // sub2api side may have deleted its logs by now, and a filtered view cannot be
-  // carved out of an unfiltered archive, so archives only serve the plain view.
-  const archived = mode === 'settled' && day < today && !filtered
-    ? await loadArchivedDays(day, sites)
-    : new Map<number, ProfitDayRecord>();
+  const sites = await loadSites();
+  const archive = closed ? await readProfitDay(day) : null;
 
-  const upstream = mode === 'settled'
-    ? await buildSettledUpstream(day, sites, archived)
+  const upstream = closed
+    ? await buildSettledUpstream(day, sites, archive)
     : await buildTodayUpstream(day, timeZone, sites);
-  const downstream = await buildDownstream(day, timeZone, sites, groupIds, userIds, archived);
 
-  const notices = buildNotices(mode, upstream, downstream, sites.length, archived.size);
-  const profit = buildProfit(mode, upstream, downstream);
+  const downstream = await buildDownstream({ day, timeZone, groupIds, userIds, archive });
+
+  const notices = buildNotices(mode, upstream, downstream, sites.length);
+  const profit = buildProfit(mode, upstream, downstream.summary);
 
   const overview: ProfitOverview = {
     mode,
@@ -94,75 +89,15 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     groups: downstream.groups,
     users: downstream.users,
     notices,
-    filters: { siteIds, groupIds, userIds },
+    filters: { groupIds, userIds },
   };
 
-  // Only an unfiltered view of a closed day is a faithful, durable record.
-  if (!filtered && mode === 'settled' && day < today) await archiveProfitDay(overview, archived);
+  // A day can only be archived from a complete grain: a user filter would store
+  // a subset of the day as if it were the whole day.
+  if (closed && userIds.length === 0) {
+    await archiveDay({ day, timeZone, downstream, upstream, archive });
+  }
   return overview;
-}
-
-/** Read every archived record for `day`, keyed by site id. */
-async function loadArchivedDays(day: string, sites: SiteRow[]): Promise<Map<number, ProfitDayRecord>> {
-  const entries = await Promise.all(sites.map(async (site) => {
-    const record = await readProfitDay(site.id, day);
-    return record ? ([site.id, record] as const) : null;
-  }));
-  return new Map(entries.filter((entry): entry is readonly [number, ProfitDayRecord] => entry !== null));
-}
-
-/**
- * Copy a closed day into durable storage so the numbers survive the sub2api
- * retention cleanup.
- *
- * Only closed days are archived — today is recomputed live on every request and
- * must not churn the store. A `final` record (day closed, both sides known) is
- * never replaced: a later read that lost a side must not degrade history.
- */
-async function archiveProfitDay(
-  overview: ProfitOverview,
-  archived: Map<number, ProfitDayRecord>,
-): Promise<void> {
-  const capturedAt = new Date().toISOString();
-  await Promise.all(overview.downstream.sites.map(async (site) => {
-    const existing = archived.get(site.siteId);
-    if (existing?.final) return;
-
-    const upstreamSite = overview.upstream.sites.find((row) => row.siteId === site.siteId);
-    const downstreamKnown = site.status === 'ok' && site.amount !== null;
-    // Nothing known and nothing to preserve: do not litter the store.
-    if (!downstreamKnown && !existing) return;
-    const upstreamAmount = upstreamSite?.amount ?? existing?.upstream.amount ?? null;
-    const downstreamAmount = downstreamKnown ? site.amount as number : existing?.downstream?.amount ?? null;
-
-    const record: ProfitDayRecord = {
-      siteId: site.siteId,
-      siteName: site.siteName,
-      day: overview.day,
-      timeZone: overview.timeZone,
-      final: downstreamKnown && upstreamAmount !== null,
-      capturedAt,
-      downstream: downstreamAmount === null
-        ? null
-        : {
-          amount: downstreamAmount,
-          requests: site.requests ?? existing?.downstream?.requests ?? 0,
-          unattributed: overview.groups
-            .filter((row) => row.siteId === site.siteId && row.groupId === null)
-            .reduce((total, row) => total + row.downstream, 0),
-        },
-      upstream: { amount: upstreamAmount },
-      profit: {
-        amount: downstreamAmount === null || upstreamAmount === null ? null : downstreamAmount - upstreamAmount,
-        margin: downstreamAmount !== null && downstreamAmount > 0 && upstreamAmount !== null
-          ? (downstreamAmount - upstreamAmount) / downstreamAmount
-          : null,
-      },
-      groups: overview.groups.filter((row) => row.siteId === site.siteId),
-      users: overview.users.filter((row) => row.siteId === site.siteId),
-    };
-    await writeProfitDay(record);
-  }));
 }
 
 function clampSettledDay(value: string | null, today: string): string {
@@ -182,61 +117,58 @@ function normalizeIds(value: number[] | undefined): number[] {
   return [...seen].sort((left, right) => left - right);
 }
 
-async function loadSites(siteIds: number[]): Promise<SiteRow[]> {
+async function loadSites(): Promise<SiteRow[]> {
   const rows = await db
     .select({ id: schema.sites.id, name: schema.sites.name, platform: schema.sites.platform, status: schema.sites.status })
     .from(schema.sites)
     .all();
   return rows
     .filter((row: SiteRow) => (row.platform || '').toLowerCase() === SUPPORTED_PLATFORM && row.status !== 'disabled')
-    .filter((row: SiteRow) => siteIds.length === 0 || siteIds.includes(row.id))
     .sort((left: SiteRow, right: SiteRow) => left.id - right.id);
 }
 
 type UpstreamBuild = {
   summary: ProfitUpstream;
-  /** Known amounts only; a partial sum never pretends to be the total. */
-  knownAmount: number;
-  missingSites: number;
   oldestAsOfMs: number | null;
 };
 
 async function buildSettledUpstream(
   day: string,
   sites: SiteRow[],
-  archived: Map<number, ProfitDayRecord>,
+  archive: ProfitDayRecord | null,
 ): Promise<UpstreamBuild> {
   if (sites.length === 0) return emptyUpstream();
-  // Archived days are final: re-reading them would spend upstream budget for a
-  // number we already own, and the upstream may no longer serve it.
-  const pending = sites.filter((site) => !archived.get(site.id)?.final);
-  const results = pending.length > 0 ? await settleUsageDay(day, pending.map((site) => site.id)) : [];
+
+  // A final archive already owns the day's upstream figure: re-reading it would
+  // spend upstream budget for a number we hold, and the site may no longer serve it.
+  if (archive?.final && archive.upstream.amount !== null) {
+    const rows: ProfitUpstreamSite[] = sites.map((site) => {
+      const stored = archive.upstream.sites.find((entry) => entry.siteId === site.id);
+      return {
+        siteId: site.id,
+        siteName: site.name,
+        amount: stored?.amount ?? null,
+        status: (stored?.status as ProfitUpstreamStatus) ?? 'missing',
+        asOf: archive.capturedAt,
+      };
+    });
+    return summarizeUpstream(rows);
+  }
+
+  const results = await settleUsageDay(day, sites.map((site) => site.id));
   const bySite = new Map<number, { amount: number; status: ProfitUpstreamStatus; asOf: string | null; detail?: string }>();
 
   for (const result of results) {
     const current = bySite.get(result.siteId);
-    const amount = result.amount;
-    const status: ProfitUpstreamStatus = result.status;
-    const next = {
-      amount: (current?.amount ?? 0) + (amount ?? 0),
-      status: mergeStatus(current?.status, status),
+    bySite.set(result.siteId, {
+      amount: (current?.amount ?? 0) + (result.amount ?? 0),
+      status: mergeStatus(current?.status, result.status),
       asOf: pickOldest(current?.asOf, result.asOf),
       detail: result.detail ?? current?.detail,
-    };
-    bySite.set(result.siteId, next);
+    });
   }
 
   const rows: ProfitUpstreamSite[] = sites.map((site) => {
-    const archive = archived.get(site.id);
-    if (archive?.final) {
-      return {
-        siteId: site.id,
-        siteName: site.name,
-        amount: archive.upstream.amount,
-        status: 'settled',
-        asOf: archive.capturedAt,
-      };
-    }
     const entry = bySite.get(site.id);
     if (!entry) return { siteId: site.id, siteName: site.name, amount: null, status: 'missing', asOf: null };
     return {
@@ -291,8 +223,6 @@ function emptyUpstream(): UpstreamBuild {
       oldestAsOf: null,
       newestAsOf: null,
     },
-    knownAmount: 0,
-    missingSites: 0,
     oldestAsOfMs: null,
   };
 }
@@ -324,16 +254,12 @@ function summarizeUpstream(rows: ProfitUpstreamSite[]): UpstreamBuild {
 
   return {
     summary: {
-      // A sum over a partial set is a floor, and the caller labels it as such
-      // through `coverage`; the number itself is still the best known value.
       amount: rows.length === 0 ? null : knownAmount,
       sites: rows,
       coverage: { total: rows.length, settled, stale, missing },
       oldestAsOf,
       newestAsOf,
     },
-    knownAmount,
-    missingSites: missing,
     oldestAsOfMs,
   };
 }
@@ -362,166 +288,155 @@ type DownstreamBuild = {
   summary: ProfitDownstream;
   groups: ProfitGroupRow[];
   users: ProfitUserRow[];
+  /** The complete grain for the day, or `null` when it could not be read. */
+  grain: ProfitDayGrainRow[] | null;
 };
 
-async function buildDownstream(
-  day: string,
-  timeZone: string,
-  sites: SiteRow[],
-  groupIds: number[],
-  userIds: number[],
-  archived: Map<number, ProfitDayRecord>,
-): Promise<DownstreamBuild> {
-  if (sites.length === 0) {
+type DownstreamInput = {
+  day: string;
+  timeZone: string;
+  groupIds: number[];
+  userIds: number[];
+  archive: ProfitDayRecord | null;
+};
+
+async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild> {
+  const grain = await resolveGrain(input);
+  if (!grain.ok) {
     return {
-      summary: { amount: null, requests: null, unattributed: 0, sites: [], configuredSites: 0, totalSites: 0 },
+      summary: {
+        amount: null,
+        requests: null,
+        excluded: 0,
+        configured: grain.status !== 'unconfigured',
+        source: 'live',
+        detail: grain.detail,
+      },
       groups: [],
       users: [],
+      grain: null,
     };
   }
 
-  // Only sites that are not already archived need the sub2api database; after
-  // its retention cleanup those rows no longer exist, which is the whole point
-  // of the archive.
-  const live = sites.filter((site) => !archived.get(site.id)?.final);
-  const results = await Promise.all(live.map(async (site) => ({
-    site,
-    result: await fetchDownstreamDay({ siteId: site.id, day, timeZone, groupIds, userIds }),
-  })));
-  const liveBySite = new Map(results.map((entry) => [entry.site.id, entry.result]));
+  const rows = grain.rows;
+  const hasScope = input.groupIds.length > 0;
+  const scope = new Set(input.groupIds);
 
-  const siteRows: ProfitDownstreamSite[] = [];
-  const groupRows = new Map<string, ProfitGroupRow>();
-  const userRows = new Map<string, ProfitUserRow>();
-  let amount = 0;
-  let requests = 0;
-  let unattributed = 0;
-  let known = 0;
-  let configuredSites = 0;
+  const totalAll = rows.reduce((sum, row) => sum + row.downstream, 0);
 
-  const mergeRow = (siteId: number, groupId: number | null, groupName: string, userId: number, userName: string, downstream: number, rowRequests: number) => {
-    const groupKey = `${siteId}:${groupId ?? 'none'}`;
-    const group = groupRows.get(groupKey) ?? {
-      siteId,
-      groupId,
-      groupName: groupId === null ? '' : (groupName || `#${groupId}`),
+  const groupMap = new Map<number | null, ProfitGroupRow>();
+  const userMap = new Map<number, ProfitUserRow>();
+  let scopedAmount = 0;
+  let scopedRequests = 0;
+
+  for (const row of rows) {
+    const inScope = hasScope && row.groupId !== null && scope.has(row.groupId);
+    if (inScope) {
+      scopedAmount += row.downstream;
+      scopedRequests += row.requests;
+      const user = userMap.get(row.userId) ?? {
+        userId: row.userId,
+        userName: row.userName || `#${row.userId}`,
+        downstream: 0,
+        requests: 0,
+      };
+      user.downstream += row.downstream;
+      user.requests += row.requests;
+      userMap.set(row.userId, user);
+    }
+
+    // The group list always shows every group with spend, so the operator can see
+    // what they are excluding as well as what they own.
+    const group = groupMap.get(row.groupId) ?? {
+      groupId: row.groupId ?? 0,
+      groupName: row.groupName || (row.groupId === null ? '' : `#${row.groupId}`),
       downstream: 0,
       requests: 0,
+      selected: row.groupId !== null && scope.has(row.groupId),
     };
-    group.downstream += downstream;
-    group.requests += rowRequests;
-    groupRows.set(groupKey, group);
-
-    const userKey = `${siteId}:${userId}`;
-    const user = userRows.get(userKey) ?? {
-      siteId,
-      userId,
-      userName: userName || `#${userId}`,
-      downstream: 0,
-      requests: 0,
-    };
-    user.downstream += downstream;
-    user.requests += rowRequests;
-    userRows.set(userKey, user);
-  };
-
-  for (const site of sites) {
-    const archive = archived.get(site.id);
-    if (archive?.final && archive.downstream) {
-      configuredSites += 1;
-      known += 1;
-      amount += archive.downstream.amount;
-      requests += archive.downstream.requests;
-      unattributed += archive.downstream.unattributed;
-      for (const row of archive.groups) {
-        const groupKey = `${site.id}:${row.groupId ?? 'none'}`;
-        const group = groupRows.get(groupKey) ?? {
-          siteId: site.id,
-          groupId: row.groupId,
-          groupName: row.groupName,
-          downstream: 0,
-          requests: 0,
-        };
-        group.downstream += row.downstream;
-        group.requests += row.requests;
-        groupRows.set(groupKey, group);
-      }
-      for (const row of archive.users) {
-        const userKey = `${site.id}:${row.userId}`;
-        const user = userRows.get(userKey) ?? {
-          siteId: site.id,
-          userId: row.userId,
-          userName: row.userName,
-          downstream: 0,
-          requests: 0,
-        };
-        user.downstream += row.downstream;
-        user.requests += row.requests;
-        userRows.set(userKey, user);
-      }
-      siteRows.push({
-        siteId: site.id,
-        siteName: site.name,
-        amount: archive.downstream.amount,
-        requests: archive.downstream.requests,
-        status: 'ok',
-        source: 'archive',
-      });
-      continue;
-    }
-
-    const result = liveBySite.get(site.id);
-    if (!result || !result.ok) {
-      siteRows.push({
-        siteId: site.id,
-        siteName: site.name,
-        amount: null,
-        requests: null,
-        status: result?.status ?? 'error',
-        source: 'live',
-        detail: result?.detail,
-      });
-      if (result && result.status !== 'unconfigured') configuredSites += 1;
-      continue;
-    }
-    configuredSites += 1;
-    let siteAmount = 0;
-    let siteRequests = 0;
-    for (const row of result.rows) {
-      siteAmount += row.downstream;
-      siteRequests += row.requests;
-      if (row.groupId === null) unattributed += row.downstream;
-      mergeRow(site.id, row.groupId, row.groupName ?? '', row.userId, row.userName, row.downstream, row.requests);
-    }
-    amount += siteAmount;
-    requests += siteRequests;
-    known += 1;
-    siteRows.push({
-      siteId: site.id,
-      siteName: site.name,
-      amount: siteAmount,
-      requests: siteRequests,
-      status: 'ok',
-      source: 'live',
-    });
+    group.downstream += row.downstream;
+    group.requests += row.requests;
+    group.selected = group.groupId !== 0 && scope.has(group.groupId);
+    groupMap.set(row.groupId, group);
   }
 
   return {
     summary: {
-      amount: known === 0 ? null : amount,
-      requests: known === 0 ? null : requests,
-      unattributed,
-      sites: siteRows,
-      configuredSites,
-      totalSites: sites.length,
+      amount: hasScope ? scopedAmount : null,
+      requests: hasScope ? scopedRequests : null,
+      excluded: hasScope ? totalAll - scopedAmount : 0,
+      configured: true,
+      source: grain.archived ? 'archive' : 'live',
     },
-    groups: [...groupRows.values()].sort((left, right) => right.downstream - left.downstream),
-    users: [...userRows.values()].sort((left, right) => right.downstream - left.downstream),
+    groups: [...groupMap.values()].sort((left, right) => right.downstream - left.downstream),
+    users: [...userMap.values()].sort((left, right) => right.downstream - left.downstream),
+    grain: rows,
   };
 }
 
-function buildProfit(mode: ProfitMode, upstream: UpstreamBuild, downstream: DownstreamBuild) {
-  const down = downstream.summary.amount;
+type GrainResult =
+  | { ok: true; rows: ProfitDayGrainRow[]; archived: boolean }
+  | { ok: false; status: 'unconfigured' | 'error'; detail?: string };
+
+async function resolveGrain(input: DownstreamInput): Promise<GrainResult> {
+  // Archived days are served from our own copy: the platform may have deleted the
+  // rows already, and the grain is complete regardless of the current scope.
+  if (input.archive?.final) {
+    return { ok: true, rows: input.archive.rows, archived: true };
+  }
+  const result = await fetchDownstreamDay({
+    day: input.day,
+    timeZone: input.timeZone,
+    userIds: input.userIds,
+  });
+  if (!result.ok) return { ok: false, status: result.status, detail: result.detail };
+  return {
+    ok: true,
+    archived: false,
+    rows: result.rows.map((row: DownstreamUsageRow): ProfitDayGrainRow => ({
+      groupId: row.groupId,
+      groupName: row.groupName ?? '',
+      userId: row.userId,
+      userName: row.userName,
+      downstream: row.downstream,
+      requests: row.requests,
+    })),
+  };
+}
+
+async function archiveDay(input: {
+  day: string;
+  timeZone: string;
+  downstream: DownstreamBuild;
+  upstream: UpstreamBuild;
+  archive: ProfitDayRecord | null;
+}): Promise<void> {
+  // A final record is never replaced: a later read that lost a side must not
+  // degrade history.
+  if (input.archive?.final) return;
+  const grain = input.downstream.grain;
+  if (!grain || grain.length === 0) return;
+
+  const capturedAt = new Date().toISOString();
+  const upstreamSites = input.upstream.summary.sites.map((site) => ({
+    siteId: site.siteId,
+    siteName: site.siteName,
+    amount: site.amount,
+    status: site.status as string,
+  }));
+
+  await writeProfitDay({
+    day: input.day,
+    timeZone: input.timeZone,
+    final: input.upstream.summary.amount !== null,
+    capturedAt,
+    rows: grain,
+    upstream: { amount: input.upstream.summary.amount, sites: upstreamSites },
+  });
+}
+
+function buildProfit(mode: ProfitMode, upstream: UpstreamBuild, downstream: ProfitDownstream) {
+  const down = downstream.amount;
   const up = upstream.summary.amount;
   if (down === null || up === null) {
     return { amount: null, margin: null, low: null, high: null };
@@ -531,16 +446,15 @@ function buildProfit(mode: ProfitMode, upstream: UpstreamBuild, downstream: Down
   const margin = down > 0 ? amount / down : null;
   if (mode === 'settled') return { amount, margin, low: amount, high: amount };
 
-  // Today: upstream is observed up to `oldestAsOf`, so everything after it is
-  // missing. Extrapolate at the observed average rate for the low bound only,
-  // and keep the un-extrapolated figure as the high bound.
+  // Today: upstream is observed only up to `oldestAsOf`. Extrapolate at the
+  // observed average rate for the low bound and keep the raw figure as the high
+  // bound, so the range brackets the truth instead of asserting one number.
   const elapsedMs = upstream.oldestAsOfMs === null ? null : Date.now() - upstream.oldestAsOfMs;
   if (elapsedMs === null || elapsedMs <= 0 || up <= 0) {
     return { amount, margin, low: null, high: amount };
   }
   const hoursElapsed = Math.max(elapsedMs / 3_600_000, 1 / 60);
-  const ratePerHour = up / hoursElapsed;
-  const tail = ratePerHour * (elapsedMs / 3_600_000);
+  const tail = (up / hoursElapsed) * (elapsedMs / 3_600_000);
   return { amount, margin, low: amount - tail, high: amount };
 }
 
@@ -549,25 +463,23 @@ function buildNotices(
   upstream: UpstreamBuild,
   downstream: DownstreamBuild,
   siteCount: number,
-  archivedCount: number,
 ): ProfitNotice[] {
   const notices: ProfitNotice[] = [];
-  if (siteCount === 0) {
-    notices.push({ code: 'no-sites', level: 'info' });
-    return notices;
-  }
-  if (archivedCount > 0) {
-    // Say so explicitly: these numbers no longer come from the live database.
+  if (siteCount === 0) notices.push({ code: 'no-sites', level: 'info' });
+
+  if (!downstream.summary.configured) {
+    notices.push({
+      code: downstream.summary.detail === 'error' ? 'downstream-db-error' : 'downstream-db-unconfigured',
+      level: downstream.summary.detail === 'error' ? 'error' : 'info',
+    });
+  } else if (downstream.summary.amount === null) {
+    // Without a group scope the platform total would include other sellers.
+    notices.push({ code: 'downstream-scope-required', level: 'warning' });
+  } else if (downstream.summary.source === 'archive') {
     notices.push({ code: 'profit-archived', level: 'info' });
   }
-  if (downstream.summary.configuredSites === 0) {
-    notices.push({ code: 'downstream-db-unconfigured', level: 'info' });
-  } else if (downstream.summary.sites.some((site) => site.status === 'error')) {
-    notices.push({ code: 'downstream-db-error', level: 'error' });
-  }
-  if (upstream.summary.coverage.missing > 0) {
-    notices.push({ code: 'upstream-not-collected', level: 'warning' });
-  }
+
+  if (upstream.summary.coverage.missing > 0) notices.push({ code: 'upstream-not-collected', level: 'warning' });
   if (upstream.summary.sites.some((site) => site.status === 'unsupported')) {
     notices.push({ code: 'upstream-unsupported-platform', level: 'warning' });
   }
@@ -576,9 +488,6 @@ function buildNotices(
   }
   if (mode === 'settled' && upstream.summary.coverage.stale > 0) {
     notices.push({ code: 'upstream-partial-coverage', level: 'warning' });
-  }
-  if (downstream.summary.unattributed > 0) {
-    notices.push({ code: 'downstream-unattributed', level: 'info' });
   }
   return notices;
 }
@@ -592,22 +501,21 @@ export function profitDayEnd(day: string, timeZone: string): Date {
  * Archive the last few closed days that nobody has opened yet.
  *
  * Opening the page archives the day it shows; this pass covers the days where
- * nobody looked, so a cleanup on the sub2api side cannot silently erase them.
- * Every day it touches is idempotent: an already-final record is left alone.
+ * nobody looked, so the platform's retention cleanup cannot silently erase them.
  */
 export async function settleProfitDays(daysBack = 3): Promise<{ days: string[] }> {
   const config = await getUsageCollectionConfig();
   const timeZone = config.timeZone || 'Asia/Shanghai';
   const today = usageDay(new Date(), timeZone);
-  const sites = await loadSites([]);
+  const sites = await loadSites();
   if (sites.length === 0) return { days: [] };
 
   const days: string[] = [];
   for (let offset = 1; offset <= Math.max(1, daysBack); offset += 1) {
     const day = shiftUsageDay(today, -offset);
-    const archived = await loadArchivedDays(day, sites);
-    if (sites.every((site) => archived.get(site.id)?.final)) continue;
-    // The overview persists closed days as a side effect of being computed.
+    const archive = await readProfitDay(day);
+    if (archive?.final) continue;
+    // The overview archives closed days as a side effect of being computed.
     await getProfitOverview({ mode: 'settled', day });
     days.push(day);
   }

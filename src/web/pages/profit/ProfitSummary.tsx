@@ -15,7 +15,6 @@ function Metric({ label, value, detail, tone = 'muted' }: { label: string; value
 export default function ProfitSummary({ data }: { data: ProfitOverview }) {
   const { upstream, downstream, profit } = data;
   const coverage = upstream.coverage;
-  const profitToneValue = profitTone(profit.amount);
   const rangeDiffers = profit.low !== null && profit.high !== null && Math.abs(profit.high - profit.low) > 1e-9;
 
   return (
@@ -24,7 +23,7 @@ export default function ProfitSummary({ data }: { data: ProfitOverview }) {
         <Metric
           label={tr('下游消费')}
           value={money(downstream.amount)}
-          detail={downstream.requests === null ? tr('未连接下游数据库') : `${count(downstream.requests)} ${tr('次请求')}`}
+          detail={downstream.amount === null ? tr('未选择归属分组或未连接下游') : `${count(downstream.requests)} ${tr('次请求')}`}
         />
         <Metric
           label={tr('上游消耗')}
@@ -35,7 +34,7 @@ export default function ProfitSummary({ data }: { data: ProfitOverview }) {
           label={tr('毛利')}
           value={money(profit.amount)}
           detail={data.mode === 'settled' ? tr('结算口径') : tr('监控口径')}
-          tone={profitToneValue}
+          tone={profitTone(profit.amount)}
         />
         <Metric label={tr('毛利率')} value={percent(profit.margin)} detail={tr('毛利 ÷ 下游消费')} />
       </div>
@@ -54,25 +53,18 @@ export default function ProfitSummary({ data }: { data: ProfitOverview }) {
             ? `（${tr('最新')} ${when(upstream.newestAsOf)}）`
             : ''}
         </span>
+        {downstream.excluded > 0 && (
+          <span>{tr('已排除其它来源')} {money(downstream.excluded)}</span>
+        )}
         <span>{tr('统计时区')} {data.timeZone}</span>
       </div>
     </>
   );
 }
 
+/** Upstream only: the downstream side has no site dimension. */
 export function ProfitSiteTable({ data }: { data: ProfitOverview }) {
-  const downstreamBySite = new Map(data.downstream.sites.map((site) => [site.siteId, site]));
-  const rows = data.upstream.sites.length > 0
-    ? data.upstream.sites
-    : data.downstream.sites.map((site) => ({
-      siteId: site.siteId,
-      siteName: site.siteName,
-      amount: null as number | null,
-      status: 'missing' as const,
-      asOf: null as string | null,
-      detail: site.detail,
-    }));
-
+  const rows = data.upstream.sites;
   if (rows.length === 0) {
     return <div className="profit-empty">{tr('没有可统计的站点，请先在站点管理中添加 sub2api 站点。')}</div>;
   }
@@ -83,38 +75,22 @@ export function ProfitSiteTable({ data }: { data: ProfitOverview }) {
         <thead>
           <tr>
             <th>{tr('站点')}</th>
-            <th>{tr('下游消费')}</th>
             <th>{tr('上游消耗')}</th>
-            <th>{tr('毛利')}</th>
             <th>{tr('上游状态')}</th>
-            <th>{tr('下游状态')}</th>
+            <th>{tr('数据截至')}</th>
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
-            const downstream = downstreamBySite.get(row.siteId);
-            const downAmount = downstream?.amount ?? null;
-            const upAmount = row.amount;
-            const siteProfit = downAmount === null || upAmount === null ? null : downAmount - upAmount;
-            return (
-              <tr key={row.siteId}>
-                <td>{row.siteName}</td>
-                <td className="profit-amount">{money(downAmount)}</td>
-                <td className="profit-amount">{money(upAmount)}</td>
-                <td className={`profit-amount is-${profitTone(siteProfit)}`}>{money(siteProfit)}</td>
-                <td>
-                  <span className={`profit-badge is-${statusTone(row.status)}`}>{statusLabel(row.status)}</span>
-                </td>
-                <td>
-                  <span className={`profit-badge is-${statusTone(downstream?.status ?? 'missing')}`}>
-                    {downstream?.status === 'ok' && downstream.source === 'archive'
-                      ? tr('已归档')
-                      : downstreamStatusLabel(downstream?.status ?? 'unconfigured')}
-                  </span>
-                </td>
-              </tr>
-            );
-          })}
+          {rows.map((row) => (
+            <tr key={row.siteId}>
+              <td>{row.siteName}</td>
+              <td className="profit-amount">{money(row.amount)}</td>
+              <td>
+                <span className={`profit-badge is-${statusTone(row.status)}`}>{statusLabel(row.status)}</span>
+              </td>
+              <td>{row.asOf ? when(row.asOf) : '—'}</td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -128,13 +104,5 @@ function statusLabel(status: string): string {
     case 'unsupported': return tr('不支持采集');
     case 'error': return tr('采集失败');
     default: return tr('未采集');
-  }
-}
-
-function downstreamStatusLabel(status: string): string {
-  switch (status) {
-    case 'ok': return tr('已连接');
-    case 'error': return tr('连接失败');
-    default: return tr('未配置');
   }
 }

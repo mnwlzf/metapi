@@ -6,21 +6,23 @@ import { encryptRandomCredential, readCredential } from '../shared/credentialCry
 import type { ProfitDbConfigView, ProfitDbTestResult } from '../shared/profit.js';
 
 /**
- * Read-only connections to a sub2api site's PostgreSQL database.
+ * Read-only connection to the single downstream platform's PostgreSQL database.
  *
- * This module owns three invariants:
+ * The downstream side is one platform, not one database per upstream site: it is
+ * the platform this installation's own API keys are distributed to. Three
+ * invariants live here:
  *
- * 1. **A missing configuration is not an error.** Every accessor returns a
- *    typed result instead of throwing, so the profit workspace renders an
- *    "not connected yet" state rather than a failed request.
- * 2. **The session cannot write.** Connections are opened with
+ * 1. **A missing configuration is not an error.** Every accessor returns a typed
+ *    result instead of throwing, so the workspace renders a "not connected yet"
+ *    state rather than a failed request.
+ * 2. **The session cannot write.** Connections open with
  *    `default_transaction_read_only=on` and a statement timeout, so a mistake
- *    upstream in the call chain still cannot mutate the operator's data.
+ *    further up the call chain still cannot mutate the operator's data.
  * 3. **The DSN is sealed at rest** with the `site.readonly_dsn` purpose key and
- *    is never echoed back to the browser — only host/database are exposed.
+ *    never echoed back — only host/database are exposed.
  */
 
-const SETTING_PREFIX = 'sub2api_readonly_db_';
+const SETTING_KEY = 'profit_downstream_db';
 const STATEMENT_TIMEOUT_MS = 15_000;
 const CONNECT_TIMEOUT_MS = 8_000;
 
@@ -29,26 +31,7 @@ export type ReadOnlyDbConfig = {
   updatedAt: string;
 };
 
-export type ReadOnlyDbTarget = {
-  siteId: number;
-  dsn: string;
-};
-
-export type ReadOnlyDbUnavailable = {
-  status: 'unconfigured' | 'error';
-  detail?: string;
-};
-
-type PoolEntry = {
-  dsn: string;
-  pool: pg.Pool;
-};
-
-const pools = new Map<number, PoolEntry>();
-
-function settingKey(siteId: number): string {
-  return `${SETTING_PREFIX}${siteId}`;
-}
+let cachedPool: { dsn: string; pool: pg.Pool } | null = null;
 
 function isPostgresUrl(value: string): boolean {
   try {
@@ -78,14 +61,14 @@ export function describeDsn(dsn: string): { host: string | null; database: strin
 }
 
 /**
- * Read one site's stored DSN. Returns `null` when nothing was configured or the
- * stored envelope cannot be decrypted — both are "not configured", never fatal.
+ * Read the stored DSN. `null` means "not configured" — either nothing was saved
+ * or the stored envelope cannot be decrypted (key rotation, restored backup).
  */
-export async function readDbConfig(siteId: number): Promise<ReadOnlyDbConfig | null> {
+export async function readDbConfig(): Promise<ReadOnlyDbConfig | null> {
   const row = await db
     .select({ value: schema.settings.value })
     .from(schema.settings)
-    .where(eq(schema.settings.key, settingKey(siteId)))
+    .where(eq(schema.settings.key, SETTING_KEY))
     .get();
   if (!row?.value) return null;
 
@@ -103,8 +86,6 @@ export async function readDbConfig(siteId: number): Promise<ReadOnlyDbConfig | n
   try {
     dsn = readCredential(sealed, 'site.readonly_dsn');
   } catch {
-    // Key rotation or a restored backup with a different secret: treat as
-    // unconfigured so the operator can simply re-enter the connection string.
     return null;
   }
   if (!isPostgresUrl(dsn)) return null;
@@ -112,56 +93,52 @@ export async function readDbConfig(siteId: number): Promise<ReadOnlyDbConfig | n
   return { dsn, updatedAt: typeof updatedAt === 'string' ? updatedAt : '' };
 }
 
-export async function saveDbConfig(siteId: number, rawDsn: unknown): Promise<ProfitDbConfigView> {
+export async function saveDbConfig(rawDsn: unknown): Promise<ProfitDbConfigView> {
   const dsn = normalizeDsn(rawDsn);
   if (!dsn) throw new Error('invalid-dsn');
 
-  await upsertSetting(settingKey(siteId), {
+  await upsertSetting(SETTING_KEY, {
     dsn: encryptRandomCredential(dsn, 'site.readonly_dsn'),
     updatedAt: new Date().toISOString(),
   });
-  await closePool(siteId);
-  return describeDbConfig(siteId);
+  await closePool();
+  return describeDbConfig();
 }
 
-export async function clearDbConfig(siteId: number): Promise<ProfitDbConfigView> {
-  await upsertSetting(settingKey(siteId), null);
-  await closePool(siteId);
-  return describeDbConfig(siteId);
+export async function clearDbConfig(): Promise<ProfitDbConfigView> {
+  await upsertSetting(SETTING_KEY, null);
+  await closePool();
+  return describeDbConfig();
 }
 
-export async function describeDbConfig(siteId: number): Promise<ProfitDbConfigView> {
-  const config = await readDbConfig(siteId);
-  if (!config) {
-    return { siteId, configured: false, host: null, database: null, updatedAt: null };
-  }
+export async function describeDbConfig(): Promise<ProfitDbConfigView> {
+  const config = await readDbConfig();
+  if (!config) return { configured: false, host: null, database: null, updatedAt: null };
   const { host, database } = describeDsn(config.dsn);
-  return { siteId, configured: true, host, database, updatedAt: config.updatedAt || null };
+  return { configured: true, host, database, updatedAt: config.updatedAt || null };
 }
 
-async function closePool(siteId: number): Promise<void> {
-  const entry = pools.get(siteId);
-  if (!entry) return;
-  pools.delete(siteId);
+async function closePool(): Promise<void> {
+  if (!cachedPool) return;
+  const { pool } = cachedPool;
+  cachedPool = null;
   try {
-    await entry.pool.end();
+    await pool.end();
   } catch {
     // A pool that already lost its sockets throws on end(); nothing to clean.
   }
 }
 
-/** Test seam: drop every cached pool (used between tests). */
+/** Test seam: drop the cached pool (used between tests). */
 export async function closeAllPools(): Promise<void> {
-  const ids = [...pools.keys()];
-  await Promise.all(ids.map((id) => closePool(id)));
+  await closePool();
 }
 
-function poolFor(siteId: number, dsn: string): pg.Pool {
-  const existing = pools.get(siteId);
-  if (existing && existing.dsn === dsn) return existing.pool;
-  if (existing) {
-    void existing.pool.end().catch(() => undefined);
-    pools.delete(siteId);
+function poolFor(dsn: string): pg.Pool {
+  if (cachedPool && cachedPool.dsn === dsn) return cachedPool.pool;
+  if (cachedPool) {
+    void cachedPool.pool.end().catch(() => undefined);
+    cachedPool = null;
   }
   const pool = new pg.Pool({
     connectionString: dsn,
@@ -174,7 +151,7 @@ function poolFor(siteId: number, dsn: string): pg.Pool {
   });
   // A pool without an error listener crashes the process on a dropped socket.
   pool.on('error', () => undefined);
-  pools.set(siteId, { dsn, pool });
+  cachedPool = { dsn, pool };
   return pool;
 }
 
@@ -183,21 +160,20 @@ export type ReadOnlyQueryResult<T> =
   | { ok: false; status: 'unconfigured' | 'error'; detail?: string };
 
 /**
- * Run one read-only query against a site database.
+ * Run one read-only query against the downstream platform.
  *
- * Never throws for an unconfigured site or a connection failure: callers branch
- * on `ok` and surface a notice instead of failing the whole request.
+ * Never throws for an unconfigured database or a connection failure: callers
+ * branch on `ok` and surface a notice instead of failing the whole request.
  */
-export async function querySiteDb<T extends pg.QueryResultRow>(
-  siteId: number,
+export async function queryDownstreamDb<T extends pg.QueryResultRow>(
   text: string,
   params: unknown[] = [],
 ): Promise<ReadOnlyQueryResult<T>> {
-  const config = await readDbConfig(siteId);
+  const config = await readDbConfig();
   if (!config) return { ok: false, status: 'unconfigured' };
 
   try {
-    const result = await poolFor(siteId, config.dsn).query<T>(text, params);
+    const result = await poolFor(config.dsn).query<T>(text, params);
     return { ok: true, rows: result.rows };
   } catch (error) {
     return { ok: false, status: 'error', detail: describePgError(error) };
@@ -212,8 +188,8 @@ function describePgError(error: unknown): string {
   return typeof code === 'string' && code ? `${code}: ${trimmed}` : trimmed;
 }
 
-export async function testDbConnection(siteId: number): Promise<ProfitDbTestResult> {
-  const config = await readDbConfig(siteId);
+export async function testDbConnection(): Promise<ProfitDbTestResult> {
+  const config = await readDbConfig();
   if (!config) {
     return {
       status: 'unconfigured',

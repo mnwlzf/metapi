@@ -1,12 +1,16 @@
 import type { ProfitDimensions, ProfitGroupOption, ProfitUserOption } from '../shared/profit.js';
-import { querySiteDb } from './sub2apiReadOnlyDb.js';
+import { queryDownstreamDb } from './sub2apiReadOnlyDb.js';
 
 /**
- * Downstream spend read from a sub2api site database.
+ * Downstream spend read from the single downstream platform.
  *
- * "Downstream" is `usage_logs.actual_cost`: the amount sub2api actually deducted
- * from the user (balance or subscription quota). `total_cost` is list price and
- * is deliberately not used here.
+ * "Downstream" is `usage_logs.actual_cost`: what the platform actually deducted
+ * from its users. `total_cost` is list price and is deliberately not used.
+ *
+ * The platform is shared with other sellers, so a day's rows are aggregated per
+ * group — the operator then declares which groups are theirs. Grabbing the grain
+ * (group × user) rather than one total is what makes both the scope selection and
+ * the per-day archive possible.
  *
  * The day window is resolved **inside PostgreSQL** from the IANA zone name, so a
  * DST transition can never produce a 23- or 25-hour window computed by us.
@@ -26,10 +30,8 @@ export type DownstreamUsageResult =
   | { ok: false; status: 'unconfigured' | 'error'; detail?: string };
 
 export type DownstreamQueryInput = {
-  siteId: number;
   day: string;
   timeZone: string;
-  groupIds: number[];
   userIds: number[];
 };
 
@@ -48,14 +50,15 @@ const DAY_BOUNDS_CTE = `
            (($1::date + 1)::timestamp AT TIME ZONE $2) AS e
   )`;
 
+/**
+ * Every group × user row for the day, unfiltered by group.
+ *
+ * The group scope is applied by the caller: the archive stores the full grain, so
+ * a scope chosen tomorrow can still be restored for a day whose logs are gone.
+ */
 export async function fetchDownstreamDay(input: DownstreamQueryInput): Promise<DownstreamUsageResult> {
   const params: unknown[] = [input.day, input.timeZone];
   const conditions: string[] = ['ul.created_at >= b.s', 'ul.created_at < b.e'];
-
-  if (input.groupIds.length > 0) {
-    params.push(input.groupIds);
-    conditions.push(`ul.group_id = ANY($${params.length}::bigint[])`);
-  }
   if (input.userIds.length > 0) {
     params.push(input.userIds);
     conditions.push(`ul.user_id = ANY($${params.length}::bigint[])`);
@@ -75,13 +78,13 @@ export async function fetchDownstreamDay(input: DownstreamQueryInput): Promise<D
     WHERE ${conditions.join(' AND ')}
     GROUP BY ul.group_id, g.name, ul.user_id, u.username, u.email`;
 
-  const result = await querySiteDb<RawRow>(input.siteId, text, params);
+  const result = await queryDownstreamDb<RawRow>(text, params);
   if (!result.ok) return result;
 
   return {
     ok: true,
     rows: result.rows.map((row) => ({
-      groupId: toNumberOrNull(row.group_id),
+      groupId: toNumber(row.group_id),
       groupName: row.group_name,
       userId: toNumber(row.user_id) ?? 0,
       userName: row.user_name || '',
@@ -111,14 +114,15 @@ export type DimensionsResult =
   | { ok: false; status: 'unconfigured' | 'error'; detail?: string };
 
 /**
- * Group and user pickers. Soft-deleted rows are excluded here on purpose: the
- * picker lists what can still be selected, while aggregation never filters on
- * `deleted_at` so historical spend keeps its attribution.
+ * Group and user pickers.
+ *
+ * Soft-deleted rows are excluded here on purpose: the picker lists what can still
+ * be selected, while aggregation never filters on `deleted_at`, so historical
+ * spend keeps its attribution.
  */
-export async function fetchDimensions(siteId: number, search: string): Promise<DimensionsResult> {
+export async function fetchDimensions(search: string): Promise<DimensionsResult> {
   const trimmed = search.trim();
-  const groups = await querySiteDb<GroupRow>(
-    siteId,
+  const groups = await queryDownstreamDb<GroupRow>(
     `SELECT id, name, platform, status
        FROM groups
       WHERE deleted_at IS NULL
@@ -133,8 +137,7 @@ export async function fetchDimensions(siteId: number, search: string): Promise<D
     userParams.push(`%${trimmed.replace(/[%_]/g, (match) => `\\${match}`)}%`);
     userWhere += ' AND (email ILIKE $1 OR username ILIKE $1)';
   }
-  const users = await querySiteDb<UserRow>(
-    siteId,
+  const users = await queryDownstreamDb<UserRow>(
     `SELECT id, COALESCE(NULLIF(username, ''), email, '') AS name, email
        FROM users
       WHERE ${userWhere}
@@ -145,14 +148,12 @@ export async function fetchDimensions(siteId: number, search: string): Promise<D
   if (!users.ok) return users;
 
   const groupOptions: ProfitGroupOption[] = groups.rows.map((row) => ({
-    siteId,
     groupId: toNumber(row.id) ?? 0,
     name: row.name || `#${row.id}`,
     platform: row.platform,
     status: row.status,
   }));
   const userOptions: ProfitUserOption[] = users.rows.slice(0, DIMENSION_LIMIT).map((row) => ({
-    siteId,
     userId: toNumber(row.id) ?? 0,
     name: row.name || `#${row.id}`,
     email: row.email,
@@ -168,8 +169,4 @@ function toNumber(value: string | number | null | undefined): number | null {
   if (value === null || value === undefined) return null;
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-function toNumberOrNull(value: string | number | null | undefined): number | null {
-  return toNumber(value);
 }

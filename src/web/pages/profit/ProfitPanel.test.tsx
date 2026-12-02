@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   overview: vi.fn(),
   dimensions: vi.fn(),
   dbConfig: vi.fn(),
+  scope: vi.fn(),
+  saveScope: vi.fn(),
   mobile: false,
 }));
 
@@ -16,6 +18,8 @@ vi.mock('../../api.js', () => ({
     getProfitOverview: mocks.overview,
     getProfitDimensions: mocks.dimensions,
     getProfitDbConfig: mocks.dbConfig,
+    getProfitScope: mocks.scope,
+    saveProfitScope: mocks.saveScope,
     saveProfitDbConfig: vi.fn(),
     clearProfitDbConfig: vi.fn(),
     testProfitDbConfig: vi.fn(),
@@ -36,19 +40,15 @@ function overview(overrides: Partial<ProfitOverview> = {}): ProfitOverview {
       oldestAsOf: '2026-12-02T03:38:14.342Z',
       newestAsOf: '2026-12-02T03:38:14.342Z',
     },
-    downstream: {
-      amount: null,
-      requests: null,
-      unattributed: 0,
-      sites: [{ siteId: 1, siteName: 'workbuddy', amount: null, requests: null, status: 'unconfigured' }],
-      configuredSites: 0,
-      totalSites: 1,
-    },
-    profit: { amount: null, margin: null, low: null, high: null },
-    groups: [],
-    users: [],
-    notices: [{ code: 'downstream-db-unconfigured', level: 'info' }],
-    filters: { siteIds: [], groupIds: [], userIds: [] },
+    downstream: { amount: 30, requests: 300, excluded: 5, configured: true, source: 'live' },
+    profit: { amount: 17.5, margin: 17.5 / 30, low: 17, high: 17.5 },
+    groups: [
+      { groupId: 7, groupName: 'mine', downstream: 28, requests: 280, selected: true },
+      { groupId: 9, groupName: 'other', downstream: 2, requests: 20, selected: false },
+    ],
+    users: [{ userId: 5, userName: 'u5', downstream: 28, requests: 280 }],
+    notices: [],
+    filters: { groupIds: [7], userIds: [] },
     ...overrides,
   };
 }
@@ -59,10 +59,12 @@ function textOf(node: ReactTestInstance): string {
 
 let renderer: ReactTestRenderer | null = null;
 
-async function mount(path = '/profit') {
+async function mount(path = '/profit?groupIds=7') {
   await act(async () => {
     renderer = create(<MemoryRouter initialEntries={[path]}><ProfitPanel /></MemoryRouter>);
   });
+  // Flush the mount-time scope bootstrap and overview request.
+  await act(async () => { await Promise.resolve(); });
 }
 
 function bodyText(): string {
@@ -73,11 +75,20 @@ function button(label: string) {
   return renderer!.root.findAllByType('button').find((node) => textOf(node) === label);
 }
 
+/** Claim checkboxes live in the breakdown table and carry an aria-label; the
+ * filter dropdown renders its own, unlabelled ones. */
+function scopeCheckboxes(): ReactTestInstance[] {
+  return renderer!.root.findAllByType('input')
+    .filter((node) => node.props.type === 'checkbox' && typeof node.props['aria-label'] === 'string');
+}
+
 beforeEach(() => {
   mocks.mobile = false;
   mocks.overview.mockResolvedValue(overview());
-  mocks.dimensions.mockResolvedValue({ status: 'unconfigured', groups: [], users: [], truncated: false });
-  mocks.dbConfig.mockResolvedValue({ siteId: 1, configured: false, host: null, database: null, updatedAt: null });
+  mocks.dimensions.mockResolvedValue({ status: 'ok', groups: [{ groupId: 7, name: 'mine', platform: null, status: null }], users: [], truncated: false });
+  mocks.dbConfig.mockResolvedValue({ configured: true, host: 'db:5432', database: 'sub2api', updatedAt: null });
+  mocks.scope.mockResolvedValue({ groupIds: [], userIds: [] });
+  mocks.saveScope.mockResolvedValue({ groupIds: [], userIds: [] });
 });
 
 afterEach(() => {
@@ -86,36 +97,73 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('profit workspace without a downstream database', () => {
-  it('renders the upstream figure and explains the missing downstream side', async () => {
+describe('profit workspace with a shared downstream platform', () => {
+  it('shows upstream, scoped downstream and the excluded remainder', async () => {
     await mount();
     const text = bodyText();
     expect(text).toContain('盈亏分析');
     expect(text).toContain('$12.50');
-    // No crash, no error banner: the missing configuration is a normal state.
-    expect(text).toContain('尚未配置下游数据库');
-    expect(text).not.toContain('读取盈亏数据失败');
+    expect(text).toContain('$30.00');
+    expect(text).toContain('已排除其它来源');
+    expect(text).toContain('workbuddy');
   });
 
-  it('keeps the group and user pickers empty instead of failing', async () => {
-    await mount('/profit?tab=groups');
-    expect(mocks.overview).toHaveBeenCalled();
-    expect(bodyText()).toContain('所选范围内没有分组消费记录。');
-  });
-
-  it('shows every tab as a separate functional area', async () => {
+  it('keeps the five functional areas as separate tabs', async () => {
     await mount();
     for (const label of ['今日盈亏', '历史结算', '分组明细', '用户明细', '数据连接']) {
       expect(button(label), label).toBeTruthy();
     }
   });
 
-  it('offers the connection form per site on the connections tab', async () => {
+  it('lets a group be claimed from the breakdown and persists the scope', async () => {
+    await mount('/profit?tab=groups&groupIds=7');
+    const boxes = scopeCheckboxes();
+    expect(boxes.map((node) => node.props['aria-label'])).toEqual(['mine 归属', 'other 归属']);
+
+    // The 'other' group starts unselected; ticking it claims it.
+    await act(async () => { boxes[1].props.onChange(); });
+
+    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], userIds: [] });
+  });
+
+  it('renders one claim box per group, and none for unowned spend', async () => {
+    mocks.overview.mockResolvedValue(overview({
+      groups: [
+        { groupId: 7, groupName: 'mine', downstream: 28, requests: 280, selected: true },
+        { groupId: 0, groupName: '', downstream: 2, requests: 20, selected: false },
+      ],
+    }));
+    await mount('/profit?tab=groups&groupIds=7');
+
+    // Spend without a group id has no owner and therefore no checkbox.
+    expect(scopeCheckboxes()).toHaveLength(1);
+    expect(bodyText()).toContain('未归属分组');
+  });
+
+  it('adopts the saved scope when the URL carries none', async () => {
+    mocks.scope.mockResolvedValue({ groupIds: [7], userIds: [] });
+    await mount('/profit');
+    await act(async () => { await Promise.resolve(); });
+
+    expect(mocks.scope).toHaveBeenCalled();
+    expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({ groupIds: [7] }));
+  });
+
+  it('asks for a scope when the platform total would include other sellers', async () => {
+    mocks.overview.mockResolvedValue(overview({
+      downstream: { amount: null, requests: null, excluded: 0, configured: true, source: 'live' },
+      notices: [{ code: 'downstream-scope-required', level: 'warning' }],
+      filters: { groupIds: [], userIds: [] },
+    }));
+    await mount('/profit');
+    expect(bodyText()).toContain('尚未选择归属分组');
+  });
+
+  it('offers a single connection form, not a per-site list', async () => {
     await mount('/profit?tab=connection');
     const text = bodyText();
-    expect(text).toContain('下游数据库连接');
-    expect(text).toContain('workbuddy');
-    expect(text).toContain('未配置');
+    expect(text).toContain('下游平台连接');
+    expect(text).toContain('已配置');
     expect(text).toContain('需要 PostgreSQL 只读账号');
   });
 
@@ -127,7 +175,7 @@ describe('profit workspace without a downstream database', () => {
   });
 
   it('switches the settled tab to the settlement date picker', async () => {
-    await mount('/profit?tab=settled&day=2026-12-01');
+    await mount('/profit?tab=settled&day=2026-12-01&groupIds=7');
     expect(bodyText()).toContain('结算日期');
     expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({ mode: 'settled', day: '2026-12-01' }));
   });

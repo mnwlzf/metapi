@@ -3,55 +3,43 @@ import { api } from '../../api.js';
 import { tr } from '../../i18n.js';
 import type { ProfitDbConfigView, ProfitDbTestResult } from '../../../server/shared/profit.js';
 
-type SiteRef = { siteId: number; siteName: string };
-
-type SiteState = {
-  config: ProfitDbConfigView | null;
-  draft: string;
-  busy: boolean;
-  result: ProfitDbTestResult | null;
-  error: string;
-};
-
-const EMPTY: SiteState = { config: null, draft: '', busy: false, result: null, error: '' };
-
 /**
- * Per-site read-only database connection.
+ * The downstream platform connection.
  *
- * Nothing here is required: a site without a connection simply shows "未配置",
- * and the profit tabs keep working with the downstream side reported as unknown.
+ * There is exactly one downstream platform — the one this installation's API keys
+ * are distributed to — so this is a single form, not a per-site list. Nothing here
+ * is required: without a connection the profit tabs keep working and report the
+ * downstream side as unknown.
  */
-export default function ProfitConnectionSettings({ sites, onChanged }: { sites: SiteRef[]; onChanged: () => void }) {
-  const [state, setState] = useState<Record<number, SiteState>>({});
+export default function ProfitConnectionSettings({ onChanged }: { onChanged: () => void }) {
+  const [config, setConfig] = useState<ProfitDbConfigView | null>(null);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ProfitDbTestResult | null>(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const entries = await Promise.all(sites.map(async (site) => {
-        try {
-          const config = await api.getProfitDbConfig(site.siteId);
-          return [site.siteId, { ...EMPTY, config }] as const;
-        } catch {
-          return [site.siteId, { ...EMPTY, error: tr('读取连接配置失败') }] as const;
-        }
-      }));
-      if (!cancelled) setState(Object.fromEntries(entries));
+      try {
+        const loaded = await api.getProfitDbConfig();
+        if (!cancelled) setConfig(loaded);
+      } catch {
+        if (!cancelled) setError(tr('读取连接配置失败'));
+      }
     })();
     return () => { cancelled = true; };
-  }, [sites]);
+  }, []);
 
-  const patch = (siteId: number, next: Partial<SiteState>) => {
-    setState((current) => ({ ...current, [siteId]: { ...(current[siteId] ?? EMPTY), ...next } }));
-  };
-
-  const run = async (siteId: number, action: () => Promise<void>) => {
-    patch(siteId, { busy: true, error: '' });
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
     try {
       await action();
-    } catch (error) {
-      patch(siteId, { error: error instanceof Error ? error.message : tr('操作失败') });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : tr('操作失败'));
     } finally {
-      patch(siteId, { busy: false });
+      setBusy(false);
     }
   };
 
@@ -59,8 +47,8 @@ export default function ProfitConnectionSettings({ sites, onChanged }: { sites: 
     <section className="card profit-section">
       <div className="profit-section-header">
         <div>
-          <h3>{tr('下游数据库连接')}</h3>
-          <p>{tr('下游消费来自 sub2api 数据库的只读查询。未配置的站点只会显示为未知，不会影响其它页面。')}</p>
+          <h3>{tr('下游平台连接')}</h3>
+          <p>{tr('下游是本项目 apikey 分发到的那一个平台。未配置时只会显示为未知，不会影响其它页面。')}</p>
         </div>
       </div>
 
@@ -68,79 +56,72 @@ export default function ProfitConnectionSettings({ sites, onChanged }: { sites: 
         {tr('需要 PostgreSQL 只读账号，至少具备 usage_logs、groups、users 三张表的 SELECT 权限。')}
       </div>
 
-      {sites.length === 0 && <div className="profit-empty">{tr('还没有可配置的 sub2api 站点。')}</div>}
-
-      <div className="profit-connection-list">
-        {sites.map((site) => {
-          const item = state[site.siteId] ?? EMPTY;
-          return (
-            <div className="profit-connection" key={site.siteId}>
-              <div className="profit-connection-head">
-                <strong>{site.siteName}</strong>
-                {item.config?.configured ? (
-                  <span className="profit-badge is-success">
-                    {tr('已配置')} · {item.config.host} / {item.config.database}
-                  </span>
-                ) : (
-                  <span className="profit-badge is-muted">{tr('未配置')}</span>
-                )}
-              </div>
-
-              <div className="profit-connection-form">
-                <input
-                  type="password"
-                  value={item.draft}
-                  placeholder={item.config?.configured ? tr('输入新的连接串以替换（不会回显已保存的密码）') : 'postgres://user:pass@host:5432/sub2api'}
-                  aria-label={`${site.siteName} ${tr('只读连接串')}`}
-                  onChange={(event) => patch(site.siteId, { draft: event.target.value, result: null })}
-                />
-                <div className="profit-connection-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={item.busy || !item.draft.trim()}
-                    onClick={() => void run(site.siteId, async () => {
-                      const result = await api.testProfitDbConfig(site.siteId, item.draft.trim());
-                      patch(site.siteId, { result });
-                    })}
-                  >
-                    {tr('测试连接')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={item.busy || !item.draft.trim()}
-                    onClick={() => void run(site.siteId, async () => {
-                      const config = await api.saveProfitDbConfig(site.siteId, item.draft.trim());
-                      patch(site.siteId, { config, draft: '', result: null });
-                      onChanged();
-                    })}
-                  >
-                    {tr('保存')}
-                  </button>
-                  {item.config?.configured && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      disabled={item.busy}
-                      onClick={() => void run(site.siteId, async () => {
-                        const config = await api.clearProfitDbConfig(site.siteId);
-                        patch(site.siteId, { config, draft: '', result: null });
-                        onChanged();
-                      })}
-                    >
-                      {tr('清除')}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {item.error && <div className="profit-connection-error">{item.error}</div>}
-              {item.result && <TestResult result={item.result} />}
-            </div>
-          );
-        })}
+      <div className="profit-connection-head">
+        {config?.configured ? (
+          <span className="profit-badge is-success">
+            {tr('已配置')} · {config.host} / {config.database}
+          </span>
+        ) : (
+          <span className="profit-badge is-muted">{tr('未配置')}</span>
+        )}
       </div>
+
+      <div className="profit-connection-form">
+        <input
+          type="password"
+          value={draft}
+          placeholder={config?.configured
+            ? tr('输入新的连接串以替换（不会回显已保存的密码）')
+            : 'postgres://user:pass@host:5432/sub2api'}
+          aria-label={tr('只读连接串')}
+          onChange={(event) => { setDraft(event.target.value); setResult(null); }}
+        />
+        <div className="profit-connection-actions">
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy || !draft.trim()}
+            onClick={() => void run(async () => {
+              setResult(await api.testProfitDbConfig(draft.trim()));
+            })}
+          >
+            {tr('测试连接')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy || !draft.trim()}
+            onClick={() => void run(async () => {
+              const saved = await api.saveProfitDbConfig(draft.trim());
+              setConfig(saved);
+              setDraft('');
+              setResult(null);
+              onChanged();
+            })}
+          >
+            {tr('保存')}
+          </button>
+          {config?.configured && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy}
+              onClick={() => void run(async () => {
+                const cleared = await api.clearProfitDbConfig();
+                setConfig(cleared);
+                setDraft('');
+                setResult(null);
+                onChanged();
+              })}
+            >
+              {tr('清除')}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && <div className="profit-connection-error">{error}</div>}
+      {result && <TestResult result={result} />}
     </section>
   );
 }

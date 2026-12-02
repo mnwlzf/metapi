@@ -443,3 +443,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.profit-scope-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.profit-table-wrap tr.is-selected td {
+  background: rgba(37, 99, 235, 0.06);
+}
+

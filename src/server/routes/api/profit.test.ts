@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   clear: vi.fn(),
   testStored: vi.fn(),
   testCandidate: vi.fn(),
+  readScope: vi.fn(),
+  saveScope: vi.fn(),
 }));
 
 vi.mock('../../services/profitService.js', () => ({ getProfitOverview: mocks.overview }));
@@ -21,6 +23,10 @@ vi.mock('../../services/sub2apiReadOnlyDb.js', () => ({
   testDbConnection: mocks.testStored,
   testDsnConnection: mocks.testCandidate,
 }));
+vi.mock('../../services/profitScopeStore.js', () => ({
+  readProfitScope: mocks.readScope,
+  saveProfitScope: mocks.saveScope,
+}));
 // The rate-limit guard is infrastructure, not behaviour under test.
 vi.mock('../../middleware/requestRateLimit.js', () => ({
   createRateLimitGuard: () => async () => undefined,
@@ -28,7 +34,7 @@ vi.mock('../../middleware/requestRateLimit.js', () => ({
 
 import { profitRoutes } from './profit.js';
 
-const UNCONFIGURED_OVERVIEW: ProfitOverview = {
+const UNCONFIGURED: ProfitOverview = {
   mode: 'today',
   day: '2026-12-02',
   timeZone: 'Asia/Shanghai',
@@ -40,19 +46,12 @@ const UNCONFIGURED_OVERVIEW: ProfitOverview = {
     oldestAsOf: '2026-12-02T03:38:14.342Z',
     newestAsOf: '2026-12-02T03:38:14.342Z',
   },
-  downstream: {
-    amount: null,
-    requests: null,
-    unattributed: 0,
-    sites: [{ siteId: 1, siteName: 'workbuddy', amount: null, requests: null, status: 'unconfigured' }],
-    configuredSites: 0,
-    totalSites: 1,
-  },
+  downstream: { amount: null, requests: null, excluded: 0, configured: false, source: 'live' },
   profit: { amount: null, margin: null, low: null, high: null },
   groups: [],
   users: [],
   notices: [{ code: 'downstream-db-unconfigured', level: 'info' }],
-  filters: { siteIds: [], groupIds: [], userIds: [] },
+  filters: { groupIds: [], userIds: [] },
 };
 
 describe('profit API adapters', () => {
@@ -71,41 +70,31 @@ describe('profit API adapters', () => {
 
   it('answers 200 with an unconfigured downstream instead of failing', async () => {
     const instance = await app();
-    mocks.overview.mockResolvedValue(UNCONFIGURED_OVERVIEW);
+    mocks.overview.mockResolvedValue(UNCONFIGURED);
     const response = await instance.inject('/api/profit/overview?mode=today');
     expect(response.statusCode).toBe(200);
-    const body = response.json();
-    expect(body.downstream.configuredSites).toBe(0);
-    expect(body.downstream.amount).toBeNull();
-    expect(body.notices[0].code).toBe('downstream-db-unconfigured');
+    expect(response.json().downstream.configured).toBe(false);
+    expect(response.json().notices[0].code).toBe('downstream-db-unconfigured');
   });
 
-  it('parses list filters and passes them through once', async () => {
+  it('parses the scope and day filters and passes them through once', async () => {
     const instance = await app();
-    mocks.overview.mockResolvedValue(UNCONFIGURED_OVERVIEW);
-    await instance.inject('/api/profit/overview?mode=settled&day=2026-12-01&siteIds=1,2&groupIds=3&userIds=4,5,5');
+    mocks.overview.mockResolvedValue(UNCONFIGURED);
+    await instance.inject('/api/profit/overview?mode=settled&day=2026-12-01&groupIds=3,4&userIds=5,5');
     expect(mocks.overview).toHaveBeenCalledWith({
       mode: 'settled',
       day: '2026-12-01',
-      siteIds: [1, 2],
-      groupIds: [3],
-      userIds: [4, 5],
+      groupIds: [3, 4],
+      userIds: [5],
     });
   });
 
-  it('reports a missing database configuration without an error status', async () => {
+  it('reports a missing platform configuration without an error status', async () => {
     const instance = await app();
-    mocks.describe.mockResolvedValue({ siteId: 1, configured: false, host: null, database: null, updatedAt: null });
-    const response = await instance.inject('/api/profit/db-config?siteId=1');
+    mocks.describe.mockResolvedValue({ configured: false, host: null, database: null, updatedAt: null });
+    const response = await instance.inject('/api/profit/db-config');
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ configured: false });
-  });
-
-  it('rejects an invalid site id before touching the database', async () => {
-    const instance = await app();
-    expect((await instance.inject('/api/profit/db-config')).statusCode).toBe(400);
-    expect((await instance.inject('/api/profit/db-config?siteId=abc')).statusCode).toBe(400);
-    expect(mocks.describe).not.toHaveBeenCalled();
   });
 
   it('surfaces an invalid DSN as 400 and keeps the stored config untouched', async () => {
@@ -114,20 +103,20 @@ describe('profit API adapters', () => {
     const response = await instance.inject({
       method: 'PUT',
       url: '/api/profit/db-config',
-      payload: { siteId: 1, dsn: 'mysql://nope' },
+      payload: { dsn: 'mysql://nope' },
     });
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ message: 'invalid-dsn' });
     expect(mocks.clear).not.toHaveBeenCalled();
   });
 
-  it('saves a valid DSN and returns the redacted view', async () => {
+  it('saves a valid DSN and returns a redacted view', async () => {
     const instance = await app();
-    mocks.save.mockResolvedValue({ siteId: 1, configured: true, host: 'db:5432', database: 'sub2api', updatedAt: 'x' });
+    mocks.save.mockResolvedValue({ configured: true, host: 'db:5432', database: 'sub2api', updatedAt: 'x' });
     const response = await instance.inject({
       method: 'PUT',
       url: '/api/profit/db-config',
-      payload: { siteId: 1, dsn: 'postgres://ro:secret@db:5432/sub2api' },
+      payload: { dsn: 'postgres://ro:secret@db:5432/sub2api' },
     });
     expect(response.statusCode).toBe(200);
     expect(response.json()).not.toHaveProperty('dsn');
@@ -140,7 +129,7 @@ describe('profit API adapters', () => {
     const response = await instance.inject({
       method: 'POST',
       url: '/api/profit/db-config/test',
-      payload: { siteId: 1, dsn: 'postgres://ro:secret@db:5432/sub2api' },
+      payload: { dsn: 'postgres://ro:secret@db:5432/sub2api' },
     });
     expect(response.statusCode).toBe(200);
     expect(mocks.testCandidate).toHaveBeenCalledWith('postgres://ro:secret@db:5432/sub2api');
@@ -150,24 +139,39 @@ describe('profit API adapters', () => {
   it('tests the stored DSN when no candidate is supplied', async () => {
     const instance = await app();
     mocks.testStored.mockResolvedValue({ status: 'unconfigured', latencyMs: null, serverVersion: null, tables: { usageLogs: false, groups: false, users: false } });
-    const response = await instance.inject({ method: 'POST', url: '/api/profit/db-config/test', payload: { siteId: 2 } });
+    const response = await instance.inject({ method: 'POST', url: '/api/profit/db-config/test', payload: {} });
     expect(response.statusCode).toBe(200);
-    expect(mocks.testStored).toHaveBeenCalledWith(2);
+    expect(mocks.testStored).toHaveBeenCalled();
   });
 
-  it('returns empty picker dimensions for an unconfigured site', async () => {
+  it('clears the stored configuration', async () => {
+    const instance = await app();
+    mocks.clear.mockResolvedValue({ configured: false, host: null, database: null, updatedAt: null });
+    const response = await instance.inject({ method: 'DELETE', url: '/api/profit/db-config' });
+    expect(response.statusCode).toBe(200);
+    expect(mocks.clear).toHaveBeenCalled();
+  });
+
+  it('returns empty picker dimensions for an unconfigured platform', async () => {
     const instance = await app();
     mocks.dimensions.mockResolvedValue({ ok: false, status: 'unconfigured' });
-    const response = await instance.inject('/api/profit/dimensions?siteId=1');
+    const response = await instance.inject('/api/profit/dimensions');
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: 'unconfigured', detail: undefined, groups: [], users: [], truncated: false });
   });
 
-  it('clears a stored configuration', async () => {
+  it('reads and writes the declared group scope', async () => {
     const instance = await app();
-    mocks.clear.mockResolvedValue({ siteId: 3, configured: false, host: null, database: null, updatedAt: null });
-    const response = await instance.inject({ method: 'DELETE', url: '/api/profit/db-config?siteId=3' });
+    mocks.readScope.mockResolvedValue({ groupIds: [7], userIds: [] });
+    expect((await instance.inject('/api/profit/scope')).json()).toEqual({ groupIds: [7], userIds: [] });
+
+    mocks.saveScope.mockResolvedValue({ groupIds: [7, 9], userIds: [3] });
+    const response = await instance.inject({
+      method: 'PUT',
+      url: '/api/profit/scope',
+      payload: { groupIds: [7, 9], userIds: [3] },
+    });
     expect(response.statusCode).toBe(200);
-    expect(mocks.clear).toHaveBeenCalledWith(3);
+    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], userIds: [3] });
   });
 });

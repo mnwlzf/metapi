@@ -1,14 +1,18 @@
 /**
  * Shared contracts for the profit (盈亏) workspace.
  *
- * Two independent systems feed one number:
- *  - 上游 (upstream): what metapi's own accounts were actually charged on each
- *    site, collected from the site's usage dashboard.
- *  - 下游 (downstream): what the sub2api site recorded as actually deducted from
- *    its own users, read from the site's database in read-only mode.
+ * The two sides are structurally different and must not be modelled the same way:
  *
- * Every field that can be unknown is `null`, never `0`: an unconfigured
- * database or an uncollected day must never look like "spent nothing".
+ *  - **上游**: metapi's own sites — the places this installation buys capacity.
+ *    Many sites, one account each, cost per site.
+ *  - **下游**: exactly ONE platform — the one this installation's downstream API
+ *    keys are distributed to. That platform is shared with other sellers, so its
+ *    *total* spend includes traffic that is not ours. The operator therefore
+ *    declares which of its groups belong to them; only spend inside those groups
+ *    counts as downstream revenue.
+ *
+ * Every value that is unknown is `null`, never `0`: an unconfigured database or an
+ * unselected scope must never read as "spent nothing".
  */
 
 export type ProfitMode = 'today' | 'settled';
@@ -19,10 +23,8 @@ export type ProfitUpstreamStatus = 'settled' | 'in-day' | 'missing' | 'error' | 
 export type ProfitUpstreamSite = {
   siteId: number;
   siteName: string;
-  /** Sum of the site account's usage for the target day. `null` when unknown. */
   amount: number | null;
   status: ProfitUpstreamStatus;
-  /** When the underlying figure was observed (ISO). */
   asOf: string | null;
   detail?: string;
 };
@@ -45,43 +47,38 @@ export type ProfitUpstream = {
 
 export type ProfitDownstreamStatus = 'ok' | 'unconfigured' | 'error';
 
-export type ProfitDownstreamSite = {
-  siteId: number;
-  siteName: string;
+export type ProfitDownstream = {
+  /**
+   * Spend inside the selected groups. `null` when the database is unreachable or
+   * no group has been declared as ours yet — in that case there is no honest
+   * number to show.
+   */
   amount: number | null;
   requests: number | null;
-  status: ProfitDownstreamStatus;
   /**
-   * `archive` means the figure came from this installation's own record of the
-   * day, not from a live query. That is what keeps history readable after the
-   * sub2api side deletes its usage logs.
+   * Spend on the same platform and day that the group scope deliberately
+   * excludes: other sellers' keys. Shown so the exclusion is visible instead of
+   * silent.
    */
+  excluded: number;
+  configured: boolean;
+  /** `archive` = read from this installation's record, not the live database. */
   source?: 'live' | 'archive';
   detail?: string;
 };
 
-export type ProfitDownstream = {
-  amount: number | null;
-  requests: number | null;
-  /** Downstream spend whose usage row carries no group id. */
-  unattributed: number;
-  sites: ProfitDownstreamSite[];
-  configuredSites: number;
-  totalSites: number;
-};
-
 /**
- * Stable notice codes. The server never ships display copy: the web layer
- * maps each code to a translated sentence.
+ * Stable notice codes. The server never ships display copy: the web layer maps
+ * each code to a translated sentence.
  */
 export type ProfitNoticeCode =
   | 'downstream-db-unconfigured'
   | 'downstream-db-error'
+  | 'downstream-scope-required'
   | 'upstream-not-collected'
   | 'upstream-in-day'
   | 'upstream-partial-coverage'
   | 'upstream-unsupported-platform'
-  | 'downstream-unattributed'
   | 'profit-archived'
   | 'no-sites';
 
@@ -93,16 +90,15 @@ export type ProfitNotice = {
 };
 
 export type ProfitGroupRow = {
-  siteId: number;
-  /** `null` = usage rows with no group id (deleted group or group-less key). */
-  groupId: number | null;
+  groupId: number;
   groupName: string;
   downstream: number;
   requests: number;
+  /** Whether this group is part of the operator's declared scope. */
+  selected: boolean;
 };
 
 export type ProfitUserRow = {
-  siteId: number;
   userId: number;
   userName: string;
   downstream: number;
@@ -132,15 +128,13 @@ export type ProfitOverview = {
   users: ProfitUserRow[];
   notices: ProfitNotice[];
   filters: {
-    siteIds: number[];
     groupIds: number[];
     userIds: number[];
   };
 };
 
-/** One sub2api database configured for a site. */
+/** One platform connection: a single sub2api database. */
 export type ProfitDbConfigView = {
-  siteId: number;
   configured: boolean;
   /** Host and database only — credentials are never echoed back. */
   host: string | null;
@@ -157,7 +151,6 @@ export type ProfitDbTestResult = {
 };
 
 export type ProfitGroupOption = {
-  siteId: number;
   groupId: number;
   name: string;
   platform: string | null;
@@ -165,7 +158,6 @@ export type ProfitGroupOption = {
 };
 
 export type ProfitUserOption = {
-  siteId: number;
   userId: number;
   name: string;
   email: string | null;
@@ -175,4 +167,6 @@ export type ProfitDimensions = {
   groups: ProfitGroupOption[];
   users: ProfitUserOption[];
   truncated: boolean;
+  status?: 'ok' | 'unconfigured' | 'error';
+  detail?: string;
 };

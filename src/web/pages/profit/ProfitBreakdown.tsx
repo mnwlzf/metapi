@@ -5,7 +5,15 @@ import { count, money, share } from './profitModel.js';
 
 type Common = { total: number | null; isMobile: boolean };
 
-export function ProfitGroupTable({ groups, total, isMobile }: Common & { groups: ProfitGroupRow[] }) {
+/**
+ * Group breakdown doubles as the scope picker: ticking a group is how the operator
+ * declares it as theirs. Groups with no id (`groupId === 0`) cannot be selected —
+ * their spend has no owner and is always excluded.
+ */
+export function ProfitGroupTable({ groups, total, isMobile, onToggleGroup }: Common & {
+  groups: ProfitGroupRow[];
+  onToggleGroup: (groupId: number) => void;
+}) {
   if (groups.length === 0) {
     return <div className="profit-empty">{tr('所选范围内没有分组消费记录。')}</div>;
   }
@@ -14,9 +22,16 @@ export function ProfitGroupTable({ groups, total, isMobile }: Common & { groups:
       <div className="profit-card-list">
         {groups.map((row) => (
           <MobileCard
-            key={`${row.siteId}:${row.groupId ?? 'none'}`}
-            title={row.groupId === null ? tr('未归属分组') : row.groupName}
-            subtitle={`${tr('站点')} ${row.siteId}`}
+            key={row.groupId}
+            title={row.groupId === 0 ? tr('未归属分组') : row.groupName}
+            headerActions={row.groupId === 0
+              ? <span className="profit-badge is-muted">{tr('不可归属')}</span>
+              : (
+                <label className="profit-scope-toggle">
+                  <input type="checkbox" checked={row.selected} onChange={() => onToggleGroup(row.groupId)} />
+                  <span>{tr('归属')}</span>
+                </label>
+              )}
           >
             <MobileField label={tr('下游消费')} value={money(row.downstream)} />
             <MobileField label={tr('请求数')} value={count(row.requests)} />
@@ -31,6 +46,7 @@ export function ProfitGroupTable({ groups, total, isMobile }: Common & { groups:
       <table className="data-table">
         <thead>
           <tr>
+            <th>{tr('归属')}</th>
             <th>{tr('分组')}</th>
             <th>{tr('下游消费')}</th>
             <th>{tr('请求数')}</th>
@@ -39,11 +55,20 @@ export function ProfitGroupTable({ groups, total, isMobile }: Common & { groups:
         </thead>
         <tbody>
           {groups.map((row) => (
-            <tr key={`${row.siteId}:${row.groupId ?? 'none'}`}>
+            <tr key={row.groupId} className={row.selected ? 'is-selected' : undefined}>
               <td>
-                {row.groupId === null ? tr('未归属分组') : row.groupName}
-                <small className="profit-cell-meta">{tr('站点')} {row.siteId}</small>
+                {row.groupId === 0
+                  ? <span className="profit-badge is-muted">{tr('不可归属')}</span>
+                  : (
+                    <input
+                      type="checkbox"
+                      checked={row.selected}
+                      aria-label={`${row.groupName} ${tr('归属')}`}
+                      onChange={() => onToggleGroup(row.groupId)}
+                    />
+                  )}
               </td>
+              <td>{row.groupId === 0 ? tr('未归属分组') : row.groupName}</td>
               <td className="profit-amount">{money(row.downstream)}</td>
               <td>{count(row.requests)}</td>
               <td>
@@ -68,7 +93,7 @@ export function ProfitUserTable({ users, total, isMobile }: Common & { users: Pr
     return (
       <div className="profit-card-list">
         {users.map((row) => (
-          <MobileCard key={`${row.siteId}:${row.userId}`} title={row.userName} subtitle={`${tr('站点')} ${row.siteId}`}>
+          <MobileCard key={row.userId} title={row.userName}>
             <MobileField label={tr('下游消费')} value={money(row.downstream)} />
             <MobileField label={tr('请求数')} value={count(row.requests)} />
             <MobileField label={tr('占比')} value={share(row.downstream, total)} />
@@ -90,11 +115,8 @@ export function ProfitUserTable({ users, total, isMobile }: Common & { users: Pr
         </thead>
         <tbody>
           {users.map((row) => (
-            <tr key={`${row.siteId}:${row.userId}`}>
-              <td>
-                {row.userName}
-                <small className="profit-cell-meta">{tr('站点')} {row.siteId}</small>
-              </td>
+            <tr key={row.userId}>
+              <td>{row.userName}</td>
               <td className="profit-amount">{money(row.downstream)}</td>
               <td>{count(row.requests)}</td>
               <td>

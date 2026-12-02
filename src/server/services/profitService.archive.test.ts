@@ -42,24 +42,25 @@ const TIME_ZONE = 'Asia/Shanghai';
 const TODAY = usageDay(new Date(), TIME_ZONE);
 const YESTERDAY = shiftUsageDay(TODAY, -1);
 
+/** Two groups: one that belongs to this installation, one that does not. */
+const GRAIN = [
+  { groupId: 7, groupName: 'mine', userId: 9, userName: 'u9', downstream: 30, requests: 300 },
+  { groupId: 8, groupName: 'other-seller', userId: 10, userName: 'u10', downstream: 20, requests: 200 },
+];
+
 function archive(overrides: Partial<ProfitDayRecord> = {}): ProfitDayRecord {
   return {
-    siteId: 1,
-    siteName: 'site-1',
     day: YESTERDAY,
     timeZone: TIME_ZONE,
     final: true,
     capturedAt: `${YESTERDAY}T23:59:00.000Z`,
-    downstream: { amount: 30, requests: 300, unattributed: 2 },
-    upstream: { amount: 10 },
-    profit: { amount: 20, margin: 20 / 30 },
-    groups: [{ siteId: 1, groupId: 7, groupName: 'G7', downstream: 28, requests: 280 }],
-    users: [{ siteId: 1, userId: 9, userName: 'u9', downstream: 30, requests: 300 }],
+    rows: GRAIN,
+    upstream: { amount: 10, sites: [{ siteId: 1, siteName: 'site-1', amount: 10, status: 'settled' }] },
     ...overrides,
   };
 }
 
-describe('profit archive', () => {
+describe('profit downstream scope and archive', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.sites = [{ id: 1, name: 'site-1', platform: 'sub2api', status: 'active' }];
@@ -69,80 +70,89 @@ describe('profit archive', () => {
     mocks.settleUsageDay.mockResolvedValue([
       { accountId: 11, siteId: 1, siteName: 'site-1', status: 'settled', amount: 10, asOf: `${YESTERDAY}T16:30:00.000Z` },
     ]);
-    mocks.fetchDownstreamDay.mockResolvedValue({
-      ok: true,
-      rows: [{ groupId: 7, groupName: 'G7', userId: 9, userName: 'u9', downstream: 30, requests: 300 }],
-    });
+    mocks.fetchDownstreamDay.mockResolvedValue({ ok: true, rows: GRAIN });
   });
 
-  it('serves a closed day from the archive without touching the site database', async () => {
-    mocks.readProfitDay.mockResolvedValue(archive());
+  it('counts only the claimed groups and reports what it excluded', async () => {
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
 
+    // 30 of 50 belongs to us; the other seller's 20 is excluded, not hidden.
+    expect(overview.downstream.amount).toBe(30);
+    expect(overview.downstream.requests).toBe(300);
+    expect(overview.downstream.excluded).toBe(20);
+    expect(overview.profit.amount).toBe(20);
+    expect(overview.groups.map((group) => [group.groupName, group.selected])).toEqual([
+      ['mine', true],
+      ['other-seller', false],
+    ]);
+    // Users are only listed inside the claimed scope.
+    expect(overview.users.map((user) => user.userName)).toEqual(['u9']);
+  });
+
+  it('refuses to report a total when no group is claimed', async () => {
     const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY });
 
-    // The upstream is not re-read either: a final record already owns both sides.
-    expect(mocks.settleUsageDay).not.toHaveBeenCalled();
+    // The platform's 50 would include another seller's traffic, so there is no
+    // honest downstream figure to show yet.
+    expect(overview.downstream.amount).toBeNull();
+    expect(overview.downstream.configured).toBe(true);
+    expect(overview.notices.map((notice) => notice.code)).toContain('downstream-scope-required');
+  });
+
+  it('archives the full grain on a closed day so a later scope still works', async () => {
+    await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+
+    const written = mocks.writeProfitDay.mock.calls[0]?.[0] as ProfitDayRecord;
+    expect(written).toMatchObject({ day: YESTERDAY, final: true });
+    // Both groups are stored even though only one was claimed.
+    expect(written.rows).toHaveLength(2);
+    expect(written.upstream.amount).toBe(10);
+  });
+
+  it('serves a closed day from the archive without touching the platform', async () => {
+    mocks.readProfitDay.mockResolvedValue(archive());
+
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+
     expect(mocks.fetchDownstreamDay).not.toHaveBeenCalled();
+    expect(mocks.settleUsageDay).not.toHaveBeenCalled();
+    expect(overview.downstream.source).toBe('archive');
     expect(overview.downstream.amount).toBe(30);
-    expect(overview.downstream.sites[0]).toMatchObject({ status: 'ok', source: 'archive' });
-    expect(overview.upstream.amount).toBe(10);
-    expect(overview.profit.amount).toBe(20);
     expect(overview.notices.map((notice) => notice.code)).toContain('profit-archived');
-    // Re-archiving a final record must not happen.
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
 
-  it('archives a closed day the first time it is computed', async () => {
-    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY });
-
-    expect(mocks.fetchDownstreamDay).toHaveBeenCalledWith({
-      siteId: 1, day: YESTERDAY, timeZone: TIME_ZONE, groupIds: [], userIds: [],
-    });
-    expect(overview.downstream.sites[0].source).toBe('live');
-    const written = mocks.writeProfitDay.mock.calls[0]?.[0] as ProfitDayRecord;
-    expect(written).toMatchObject({ siteId: 1, day: YESTERDAY, final: true });
-    expect(written.downstream?.amount).toBe(30);
-    expect(written.upstream.amount).toBe(10);
-    expect(written.profit.amount).toBe(20);
-    expect(written.groups).toHaveLength(1);
-  });
-
-  it('keeps an existing record when the database is no longer reachable', async () => {
-    // Archived but not final: the upstream side was missing when it was captured.
-    mocks.readProfitDay.mockResolvedValue(archive({ final: false, upstream: { amount: null }, profit: { amount: null, margin: null } }));
-    mocks.fetchDownstreamDay.mockResolvedValue({ ok: false, status: 'error', detail: 'ECONNREFUSED' });
-
-    await getProfitOverview({ mode: 'settled', day: YESTERDAY });
-
-    const written = mocks.writeProfitDay.mock.calls[0]?.[0] as ProfitDayRecord;
-    // Downstream is preserved from the archive instead of being erased.
-    expect(written.downstream?.amount).toBe(30);
-    expect(written.final).toBe(false);
-  });
-
-  it('does not serve a filtered view from an unfiltered archive', async () => {
-    mocks.readProfitDay.mockResolvedValue(archive());
+  it('does not overwrite a final record with a poorer read', async () => {
+    mocks.readProfitDay.mockResolvedValue(archive({ final: true }));
 
     await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
 
-    // A group filter cannot be carved out of a day total, so it must query live.
-    expect(mocks.fetchDownstreamDay).toHaveBeenCalledTimes(1);
-    // And a filtered result must never be archived as the day's record.
+    expect(mocks.writeProfitDay).not.toHaveBeenCalled();
+  });
+
+  it('does not archive a user-filtered read, which holds only part of the day', async () => {
+    await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7], userIds: [9] });
+
+    expect(mocks.fetchDownstreamDay).toHaveBeenCalledWith({
+      day: YESTERDAY, timeZone: TIME_ZONE, userIds: [9],
+    });
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
 
   it('never archives today', async () => {
-    await getProfitOverview({ mode: 'today' });
+    await getProfitOverview({ mode: 'today', groupIds: [7] });
 
     expect(mocks.fetchDownstreamDay).toHaveBeenCalledTimes(1);
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
 
-  it('does not write an empty record when nothing is known', async () => {
+  it('does not write an empty record when the platform is unreachable', async () => {
     mocks.fetchDownstreamDay.mockResolvedValue({ ok: false, status: 'unconfigured' });
 
-    await getProfitOverview({ mode: 'settled', day: YESTERDAY });
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
 
+    expect(overview.downstream.configured).toBe(false);
+    expect(overview.notices.map((notice) => notice.code)).toContain('downstream-db-unconfigured');
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
 });
