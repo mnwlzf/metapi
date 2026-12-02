@@ -36,6 +36,7 @@ import type {
   ProfitDbTestResult,
   ProfitDimensions,
   ProfitExclusion,
+  ProfitExclusionWorkspace,
   ProfitMode,
   ProfitOverview,
 } from '../server/shared/profit.js';
@@ -700,6 +701,14 @@ export const api = {
   },
   getProfitScope: () => request('/api/profit/scope') as Promise<{ groupIds: number[]; exclusions: ProfitExclusion[] }>,
   saveProfitScope: (scope: { groupIds: number[]; exclusions: ProfitExclusion[] }) => request('/api/profit/scope', { method: 'PUT', body: JSON.stringify(scope) }) as Promise<{ groupIds: number[]; exclusions: ProfitExclusion[] }>,
+  getProfitExclusions: (search = '') => {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    const suffix = params.toString();
+    return request(`/api/profit/exclusions${suffix ? `?${suffix}` : ''}`) as Promise<ProfitExclusionWorkspace>;
+  },
+  saveProfitExclusions: (exclusions: ProfitExclusion[]) =>
+    request('/api/profit/exclusions', { method: 'PUT', body: JSON.stringify({ exclusions }) }) as Promise<{ groupIds: number[]; exclusions: ProfitExclusion[] }>,
   getProfitDbConfig: () => request('/api/profit/db-config') as Promise<ProfitDbConfigView>,
   saveProfitDbConfig: (fields: ProfitDbFields) => request('/api/profit/db-config', { method: 'PUT', body: JSON.stringify(fields) }) as Promise<ProfitDbConfigView>,
   clearProfitDbConfig: () => request('/api/profit/db-config', { method: 'DELETE' }) as Promise<ProfitDbConfigView>,

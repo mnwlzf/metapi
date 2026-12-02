@@ -25,6 +25,7 @@ const DEFAULT_PROFILE_NAME = '管理员';
 const Dashboard = lazy(() => import('./pages/Dashboard.js'));
 const Consumption = lazy(() => import('./pages/Consumption.js'));
 const Profit = lazy(() => import('./pages/Profit.js'));
+const ProfitExclusions = lazy(() => import('./pages/ProfitExclusions.js'));
 const Sites = lazy(() => import('./pages/Sites.js'));
 const SiteDetail = lazy(() => import('./pages/SiteDetail.js'));
 const CheckinLog = lazy(() => import('./pages/CheckinLog.js'));
@@ -404,6 +405,7 @@ export const sidebarGroups = [
       { to: '/', label: '仪表盘', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M4 5a1 1 0 011-1h4a1 1 0 011 1v5a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM14 5a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V5zM4 15a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H5a1 1 0 01-1-1v-4zM14 12a1 1 0 011-1h4a1 1 0 011 1v7a1 1 0 01-1 1h-4a1 1 0 01-1-1v-7z" /></svg> },
       { to: '/consumption', label: '消费分析', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M4 19h16M7 15V9m5 6V5m5 10v-4M4 4v15" /></svg> },
       { to: '/profit', label: '盈亏分析', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M3 17l6-6 4 4 8-8M21 7v5h-5" /></svg> },
+      { to: '/profit/exclusions', label: '排除配置', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M17 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M9.5 11a4 4 0 100-8 4 4 0 000 8M18 8l4 4m0-4l-4 4" /></svg> },
       { to: '/sites', label: '站点管理', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" /></svg> },
       { to: '/site-announcements', label: '站点公告', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M7 8h10M7 12h10M7 16h6M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z" /></svg> },
       { to: '/downstream-keys', label: '下游密钥', icon: <svg className="sidebar-item-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4" /></svg> },
@@ -438,6 +440,15 @@ const topNavItems = [
   { label: '模型检测', to: '/model-check' },
   { label: '关于', to: '/about' },
 ];
+
+/**
+ * Prefix matching is the default, which is right for section entries — except
+ * where a page has its own nested route. `/profit/exclusions` is a sibling, not
+ * a sub-view of the profit workspace, so both entries match exactly.
+ */
+function navEndsHere(to: string): boolean {
+  return to === '/' || to === '/settings' || to === '/profit';
+}
 
 function PageTransition({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -848,7 +859,7 @@ function AppShell() {
                     <NavLink
                       key={item.to}
                       to={item.to}
-                      end={item.to === '/' || item.to === '/settings'}
+                      end={navEndsHere(item.to)}
                       className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}
                       onClick={() => setDrawerOpen(false)}
                     >
@@ -882,7 +893,7 @@ function AppShell() {
                   <NavLink
                     key={item.to}
                     to={item.to}
-                    end={item.to === '/' || item.to === '/settings'}
+                    end={navEndsHere(item.to)}
                     className={({ isActive }) => `sidebar-item ${isActive ? 'active' : ''}`}
                     data-tooltip={sidebarCollapsed ? t(item.label) : undefined}
                     aria-label={sidebarCollapsed ? t(item.label) : undefined}
@@ -909,6 +920,7 @@ function AppShell() {
                 <Route path="/" element={<Dashboard adminName={displayName} />} />
                 <Route path="/consumption" element={<Consumption />} />
                 <Route path="/profit" element={<Profit />} />
+                <Route path="/profit/exclusions" element={<ProfitExclusions />} />
                 <Route path="/sites" element={<Sites />} />
                 <Route path="/sites/:id" element={<SiteDetail />} />
                 <Route path="/site-announcements" element={<SiteAnnouncements />} />

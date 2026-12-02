@@ -157,6 +157,19 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({ groupIds: [7] }));
   });
 
+  it('adopts saved exclusions even when the URL already pins the groups', async () => {
+    // The exclusion config page writes this list; a bookmarked group link must
+    // still reflect it instead of the pairs the link was created with.
+    mocks.scope.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 7, userId: 5 }] });
+    await mount('/profit?groupIds=7');
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({
+      groupIds: [7],
+      exclusions: [{ groupId: 7, userId: 5 }],
+    }));
+  });
+
   it('asks for a scope when the platform total would include other sellers', async () => {
     mocks.overview.mockResolvedValue(overview({
       downstream: { amount: null, requests: null, excluded: 0, excludedByUser: 0, configured: true, source: 'live' },

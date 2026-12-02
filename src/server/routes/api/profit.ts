@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { createRateLimitGuard } from '../../middleware/requestRateLimit.js';
 import { fetchDimensions } from '../../services/downstreamUsageService.js';
+import { readExclusionWorkspace } from '../../services/profitExclusionService.js';
 import { getProfitOverview } from '../../services/profitService.js';
-import { readProfitScope, saveProfitScope } from '../../services/profitScopeStore.js';
+import { readProfitScope, saveProfitExclusions, saveProfitScope } from '../../services/profitScopeStore.js';
 import {
   clearDbConfig,
   describeDbConfig,
@@ -88,6 +89,23 @@ export async function profitRoutes(app: FastifyInstance) {
   app.get('/api/profit/scope', async () => readProfitScope());
 
   app.put('/api/profit/scope', { preHandler: [mutationGuard] }, async (request) => saveProfitScope(request.body));
+
+  // Exclusion config page: the catalog (all groups, all users) plus the saved
+  // pairs. `search` narrows the user list without changing which pairs are saved.
+  app.get('/api/profit/exclusions', async (request) => {
+    const query = request.query as Record<string, unknown>;
+    return readExclusionWorkspace(typeof query.search === 'string' ? query.search : '');
+  });
+
+  /**
+   * Writes exclusions only. The claimed groups are owned by the profit page and
+   * are passed through untouched, so editing exclusions cannot drop them.
+   */
+  app.put('/api/profit/exclusions', { preHandler: [mutationGuard] }, async (request) => {
+    const body = request.body as unknown;
+    const pairs = Array.isArray(body) ? body : (body as Record<string, unknown> | null)?.exclusions;
+    return saveProfitExclusions(pairs);
+  });
 
   app.put('/api/profit/db-config', { preHandler: [mutationGuard] }, async (request, reply) => {
     const body = (request.body || {}) as Record<string, unknown>;

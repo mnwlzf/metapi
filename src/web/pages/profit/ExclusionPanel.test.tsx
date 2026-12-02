@@ -1,0 +1,133 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ProfitExclusion, ProfitExclusionWorkspace } from '../../../server/shared/profit.js';
+import ExclusionPanel from './ExclusionPanel.js';
+
+const mocks = vi.hoisted(() => ({
+  workspace: vi.fn(),
+  save: vi.fn(),
+  mobile: false,
+}));
+
+vi.mock('../../api.js', () => ({
+  api: {
+    getProfitExclusions: mocks.workspace,
+    saveProfitExclusions: mocks.save,
+  },
+}));
+vi.mock('../../components/useIsMobile.js', () => ({ useIsMobile: () => mocks.mobile }));
+
+function workspace(overrides: Partial<ProfitExclusionWorkspace> = {}): ProfitExclusionWorkspace {
+  return {
+    status: 'ok',
+    groupIds: [7],
+    exclusions: [{ groupId: 7, userId: 5 }],
+    truncated: false,
+    // Group 11 has no usage today and still has to be configurable.
+    groups: [
+      { groupId: 7, name: 'mine', platform: 'new-api', status: 'active' },
+      { groupId: 11, name: 'quiet', platform: null, status: null },
+    ],
+    users: [
+      { userId: 5, name: 'me', email: 'me@example.com' },
+      { userId: 6, name: 'other', email: null },
+    ],
+    ...overrides,
+  };
+}
+
+function textOf(node: ReactTestInstance): string {
+  return node.children.map((child) => (typeof child === 'string' ? child : textOf(child))).join('');
+}
+
+let renderer: ReactTestRenderer | null = null;
+let queryClient: QueryClient;
+
+async function mount() {
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => {
+    renderer = create(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/profit/exclusions']}>
+          <ExclusionPanel />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  });
+  // Let the workspace query settle and the default group be picked.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+}
+
+function bodyText(): string {
+  return textOf(renderer!.root);
+}
+
+function checkbox(label: string) {
+  return renderer!.root.findAllByType('input')
+    .find((node) => node.props.type === 'checkbox' && node.props['aria-label'] === label);
+}
+
+beforeEach(() => {
+  mocks.mobile = false;
+  mocks.workspace.mockResolvedValue(workspace());
+  mocks.save.mockImplementation(async (pairs: ProfitExclusion[]) => ({ groupIds: [7], exclusions: pairs }));
+});
+
+afterEach(() => {
+  if (renderer) act(() => renderer!.unmount());
+  renderer = null;
+  vi.clearAllMocks();
+});
+
+describe('exclusion config page', () => {
+  it('lists every platform group, including one with no usage today', async () => {
+    await mount();
+
+    expect(bodyText()).toContain('mine');
+    expect(bodyText()).toContain('quiet');
+    expect(bodyText()).toContain('已归属');
+    expect(bodyText()).toContain('未归属');
+  });
+
+  it('saves a pair as soon as a user is toggled', async () => {
+    await mount();
+
+    const target = checkbox('other 不计入');
+    expect(target).toBeDefined();
+    await act(async () => { target!.props.onChange(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(mocks.save).toHaveBeenCalledWith([
+      { groupId: 7, userId: 5 },
+      { groupId: 7, userId: 6 },
+    ]);
+  });
+
+  it('removes the pair again when the same user is toggled back', async () => {
+    await mount();
+
+    const target = checkbox('me 不计入');
+    await act(async () => { target!.props.onChange(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+
+    expect(mocks.save).toHaveBeenCalledWith([]);
+  });
+
+  it('explains the missing connection instead of pretending to have groups', async () => {
+    mocks.workspace.mockResolvedValue({
+      status: 'unconfigured',
+      groups: [],
+      users: [],
+      truncated: false,
+      groupIds: [],
+      exclusions: [],
+    });
+
+    await mount();
+
+    expect(bodyText()).toContain('还没有连接下游数据库');
+    expect(bodyText()).toContain('去配置连接');
+  });
+});

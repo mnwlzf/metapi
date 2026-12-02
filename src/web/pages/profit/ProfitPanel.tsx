@@ -72,16 +72,21 @@ export default function ProfitPanel() {
   }, [params, setParams]);
 
   // First visit: adopt the saved scope so the page opens on the right numbers.
+  // Each half is adopted only when the URL does not already decide it, so a
+  // shared link keeps its own pairs and an edited exclusion list still lands here.
   useEffect(() => {
     if (scopeBootstrapped.current) return;
     scopeBootstrapped.current = true;
-    if (params.has('groupIds')) { setScopeReady(true); return; }
+    const needGroups = !params.has('groupIds');
+    const needPairs = !params.has('excludePairs');
+    if (!needGroups) setScopeReady(true);
     void (async () => {
       try {
         const scope = await api.getProfitScope();
-        if (scope.groupIds.length > 0 || scope.exclusions.length > 0) {
-          merge({ groupIds: scope.groupIds, excludePairs: scope.exclusions });
-        }
+        const next: { groupIds?: number[]; excludePairs?: ProfitExclusion[] } = {};
+        if (needGroups && scope.groupIds.length > 0) next.groupIds = scope.groupIds;
+        if (needPairs && scope.exclusions.length > 0) next.excludePairs = scope.exclusions;
+        if (next.groupIds || next.excludePairs) merge(next);
       } catch {
         // A missing scope is not an error; the page simply asks for one.
       } finally {

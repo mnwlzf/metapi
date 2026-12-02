@@ -200,3 +200,23 @@ export type ProfitDimensions = {
   status?: 'ok' | 'unconfigured' | 'error';
   detail?: string;
 };
+
+/**
+ * Everything the exclusion config page needs, in one read.
+ *
+ * The catalog is the platform's own `groups` / `users` tables, not the rows that
+ * happened to spend money on a chosen day: an exclusion has to be configurable
+ * *before* the user shows up in a report — otherwise the first day you can
+ * exclude someone is the first day they already cost you revenue.
+ */
+export type ProfitExclusionWorkspace = {
+  status: 'ok' | 'unconfigured' | 'error';
+  detail?: string;
+  groups: ProfitGroupOption[];
+  users: ProfitUserOption[];
+  /** More users exist than the catalog page can list; narrow it with a search. */
+  truncated: boolean;
+  /** Groups already claimed as ours. Exclusions elsewhere are stored but inert. */
+  groupIds: number[];
+  exclusions: ProfitExclusion[];
+};

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   testCandidate: vi.fn(),
   readScope: vi.fn(),
   saveScope: vi.fn(),
+  saveExclusions: vi.fn(),
 }));
 
 vi.mock('../../services/profitService.js', () => ({ getProfitOverview: mocks.overview }));
@@ -26,6 +27,7 @@ vi.mock('../../services/sub2apiReadOnlyDb.js', () => ({
 vi.mock('../../services/profitScopeStore.js', () => ({
   readProfitScope: mocks.readScope,
   saveProfitScope: mocks.saveScope,
+  saveProfitExclusions: mocks.saveExclusions,
 }));
 // The rate-limit guard is infrastructure, not behaviour under test.
 vi.mock('../../middleware/requestRateLimit.js', () => ({
@@ -188,5 +190,44 @@ describe('profit API adapters', () => {
       groupIds: [7, 9],
       exclusions: [{ groupId: 9, userId: 3 }],
     });
+  });
+
+  it('serves the exclusion workspace together with the platform catalog', async () => {
+    const instance = await app();
+    mocks.readScope.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 7, userId: 5 }] });
+    mocks.dimensions.mockResolvedValue({
+      ok: true,
+      dimensions: {
+        groups: [{ groupId: 7, name: 'mine', platform: null, status: null }],
+        users: [{ userId: 5, name: 'me', email: null }],
+        truncated: false,
+      },
+    });
+
+    const response = await instance.inject('/api/profit/exclusions?search=me');
+
+    expect(response.statusCode).toBe(200);
+    expect(mocks.dimensions).toHaveBeenCalledWith('me');
+    expect(response.json()).toMatchObject({
+      status: 'ok',
+      groupIds: [7],
+      exclusions: [{ groupId: 7, userId: 5 }],
+      truncated: false,
+    });
+  });
+
+  it('writes exclusion pairs only, leaving the claimed groups to their owner', async () => {
+    const instance = await app();
+    mocks.saveExclusions.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 9, userId: 3 }] });
+
+    const response = await instance.inject({
+      method: 'PUT',
+      url: '/api/profit/exclusions',
+      payload: { exclusions: [{ groupId: 9, userId: 3 }] },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(mocks.saveExclusions).toHaveBeenCalledWith([{ groupId: 9, userId: 3 }]);
+    expect(mocks.saveScope).not.toHaveBeenCalled();
   });
 });

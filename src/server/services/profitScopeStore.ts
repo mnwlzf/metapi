@@ -95,3 +95,20 @@ export async function saveProfitScope(input: unknown): Promise<ProfitScope> {
   await upsertSetting(SETTING_KEY, scope);
   return scope;
 }
+
+/**
+ * Replace the exclusion pairs only.
+ *
+ * The exclusion config page has no opinion about which groups are ours, and it
+ * must never be able to clear that decision: reading first makes the two writers
+ * (this page and the profit workspace) edit disjoint halves of one record.
+ */
+export async function saveProfitExclusions(input: unknown): Promise<ProfitScope> {
+  const current = await readProfitScope();
+  const scope: ProfitScope = {
+    groupIds: current.groupIds,
+    exclusions: normalizeExclusions(input),
+  };
+  await upsertSetting(SETTING_KEY, scope);
+  return scope;
+}
