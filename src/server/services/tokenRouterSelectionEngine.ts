@@ -868,6 +868,7 @@ export function resolveChannelTokenValue(candidate: {
   site?: typeof schema.sites.$inferSelect | null;
   token: typeof schema.accountTokens.$inferSelect | null;
 }): string | null {
+  if (candidate.account.intelligenceBlocked) return null;
   if (candidate.channel.tokenId) {
     if (!candidate.token) return null;
     if (!isUsableAccountToken(candidate.token)) return null;

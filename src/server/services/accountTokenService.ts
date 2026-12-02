@@ -133,7 +133,7 @@ export function isMaskedPendingAccountToken(token: Pick<AccountTokenRow, 'token'
 
 export function isUsableAccountToken(token: AccountTokenRow | null | undefined): boolean {
   if (!token) return false;
-  return token.enabled === true && isReadyAccountToken(token);
+  return token.enabled === true && token.manualDisabled !== true && token.intelligenceBlocked !== true && isReadyAccountToken(token);
 }
 
 function normalizeTokenGroup(value: string | null | undefined, tokenName?: string | null): string | null {
@@ -281,7 +281,7 @@ export async function ensureDefaultTokenForAccount(
         tokenGroup: nextGroup,
         valueStatus: ACCOUNT_TOKEN_VALUE_STATUS_READY,
         source: options?.source || target.source || 'manual',
-        enabled: options?.enabled ?? target.enabled,
+        enabled: target.manualDisabled ? false : (options?.enabled ?? target.enabled),
         isDefault: true,
         updatedAt: now,
       })
@@ -388,7 +388,7 @@ export async function syncTokensFromUpstream(accountId: number, upstreamTokens: 
           tokenGroup,
           valueStatus: ACCOUNT_TOKEN_VALUE_STATUS_READY,
           source: 'sync',
-          enabled,
+          enabled: byToken.manualDisabled ? false : enabled,
           updatedAt: now,
         })
         .where(eq(schema.accountTokens.id, byToken.id))
@@ -396,7 +396,7 @@ export async function syncTokensFromUpstream(accountId: number, upstreamTokens: 
       byToken.name = tokenName;
       byToken.tokenGroup = tokenGroup;
       byToken.valueStatus = ACCOUNT_TOKEN_VALUE_STATUS_READY;
-      byToken.enabled = enabled;
+      byToken.enabled = byToken.manualDisabled ? false : enabled;
       byToken.source = 'sync';
       byToken.updatedAt = now;
       updated++;
@@ -464,7 +464,7 @@ export async function syncTokensFromUpstream(accountId: number, upstreamTokens: 
           tokenGroup,
           valueStatus: ACCOUNT_TOKEN_VALUE_STATUS_READY,
           source: 'sync',
-          enabled,
+          enabled: readyMaskedMatch.manualDisabled ? false : enabled,
           updatedAt: now,
         })
         .where(eq(schema.accountTokens.id, readyMaskedMatch.id))
@@ -472,7 +472,7 @@ export async function syncTokensFromUpstream(accountId: number, upstreamTokens: 
       readyMaskedMatch.name = tokenName;
       readyMaskedMatch.tokenGroup = tokenGroup;
       readyMaskedMatch.valueStatus = ACCOUNT_TOKEN_VALUE_STATUS_READY;
-      readyMaskedMatch.enabled = enabled;
+      readyMaskedMatch.enabled = readyMaskedMatch.manualDisabled ? false : enabled;
       readyMaskedMatch.source = 'sync';
       readyMaskedMatch.updatedAt = now;
 
@@ -509,7 +509,8 @@ export async function syncTokensFromUpstream(accountId: number, upstreamTokens: 
     ));
 
     if (matchingPlaceholder) {
-      const nextEnabled = nextValueStatus === ACCOUNT_TOKEN_VALUE_STATUS_READY ? enabled : false;
+      const nextEnabled = nextValueStatus === ACCOUNT_TOKEN_VALUE_STATUS_READY
+        ? (matchingPlaceholder.manualDisabled ? false : enabled) : false;
       await db.update(schema.accountTokens)
         .set({
           name: tokenName,
@@ -548,6 +549,7 @@ export async function syncTokensFromUpstream(accountId: number, upstreamTokens: 
         valueStatus: nextValueStatus,
         source: 'sync',
         enabled: nextValueStatus === ACCOUNT_TOKEN_VALUE_STATUS_READY ? enabled : false,
+        manualDisabled: false,
         isDefault: false,
         createdAt: now,
         updatedAt: now,

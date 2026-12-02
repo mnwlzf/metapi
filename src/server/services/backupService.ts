@@ -3,6 +3,7 @@ import cron from 'node-cron';
 import { db, schema } from '../db/index.js';
 import { requireInsertedRowId } from '../db/insertHelpers.js';
 import { upsertSetting } from '../db/upsertSetting.js';
+import { INTELLIGENCE_RETENTION_MS } from '../contracts/intelligenceProbe.js';
 import { mergeAccountExtraConfig } from './accountExtraConfig.js';
 import { PLATFORM_ALIASES, detectPlatformByUrlHint } from '../../shared/platformIdentity.js';
 import { fanoutSiteWideDisabledModels } from './siteDisabledModels.js';
@@ -56,6 +57,16 @@ type CheckinLogRow = typeof schema.checkinLogs.$inferSelect;
 type DownstreamApiKeyRow = typeof schema.downstreamApiKeys.$inferSelect;
 type SiteAnnouncementRow = typeof schema.siteAnnouncements.$inferSelect;
 type SettingRow = typeof schema.settings.$inferSelect;
+type IntelligenceLogRow = typeof schema.intelligenceProbeLogs.$inferSelect;
+
+function retainedIntelligenceLogs(rows: IntelligenceLogRow[]): IntelligenceLogRow[] {
+  return rows.flatMap((row) => {
+    const startedAt = Date.parse(row.startedAt);
+    const expiresAt = Math.min(Date.parse(row.expiresAt), startedAt + INTELLIGENCE_RETENTION_MS);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return [];
+    return [{ ...row, expiresAt: new Date(expiresAt).toISOString() }];
+  });
+}
 
 type BackupAccountRow = Omit<AccountRow, 'balanceUsed' | 'lastCheckinAt' | 'lastBalanceRefresh'>
   & Partial<Pick<AccountRow, 'balanceUsed' | 'lastCheckinAt' | 'lastBalanceRefresh'>>;
@@ -132,6 +143,8 @@ interface AccountsBackupSection {
   siteApiEndpoints?: SiteApiEndpointRow[];
   accounts: BackupAccountRow[];
   accountTokens: AccountTokenRow[];
+  intelligenceProbeKeys?: Array<typeof schema.intelligenceProbeKeys.$inferSelect>;
+  intelligenceProbeLogs?: IntelligenceLogRow[];
   tokenRoutes: TokenRouteRow[];
   routeChannels: BackupRouteChannelRow[];
   routeGroupSources: RouteGroupSourceRow[];
@@ -243,6 +256,9 @@ interface RuntimeStateSnapshot {
   downstreamApiKeyIdByKey: Map<string, number>;
   proxyLogs: ProxyLogSnapshot[];
   checkinLogs: CheckinLogSnapshot[];
+  intelligenceProbeLogs: Array<IntelligenceLogRow & {
+    siteKey: string | null; accountKey: string | null; tokenKey: string | null;
+  }>;
 }
 
 interface BackupImportResult {
@@ -473,6 +489,7 @@ async function collectCurrentRuntimeStateSnapshot(): Promise<RuntimeStateSnapsho
     modelAvailability,
     tokenModelAvailability,
     downstreamApiKeys,
+    intelligenceProbeLogs,
   ] = await Promise.all([
     db.select().from(schema.sites).all() as Promise<SiteRow[]>,
     db.select().from(schema.accounts).all() as Promise<AccountRow[]>,
@@ -485,6 +502,7 @@ async function collectCurrentRuntimeStateSnapshot(): Promise<RuntimeStateSnapsho
     db.select().from(schema.modelAvailability).all() as Promise<ModelAvailabilityRow[]>,
     db.select().from(schema.tokenModelAvailability).all() as Promise<TokenModelAvailabilityRow[]>,
     db.select().from(schema.downstreamApiKeys).all() as Promise<DownstreamApiKeyRow[]>,
+    db.select().from(schema.intelligenceProbeLogs).all(),
   ]);
 
   const siteKeyById = new Map<number, string>();
@@ -584,6 +602,12 @@ async function collectCurrentRuntimeStateSnapshot(): Promise<RuntimeStateSnapsho
     })),
     downstreamApiKeyRuntimeByKey,
     downstreamApiKeyIdByKey,
+    intelligenceProbeLogs: intelligenceProbeLogs.map((row) => ({
+      ...row,
+      siteKey: row.siteId ? (siteKeyById.get(row.siteId) ?? null) : null,
+      accountKey: row.accountId ? (accountKeyById.get(row.accountId) ?? null) : null,
+      tokenKey: row.tokenId ? (tokenKeyById.get(row.tokenId) ?? null) : null,
+    })),
     proxyLogs: proxyLogs.map((row) => ({
       ...row,
       accountKey: row.accountId ? (accountKeyById.get(row.accountId) || null) : null,
@@ -1391,6 +1415,8 @@ async function exportAccountsSection(): Promise<AccountsBackupSection> {
   return {
     sites,
     siteApiEndpoints,
+    intelligenceProbeKeys: await db.select().from(schema.intelligenceProbeKeys).all(),
+    intelligenceProbeLogs: retainedIntelligenceLogs(await db.select().from(schema.intelligenceProbeLogs).all()),
     accounts: accounts.map(({ balanceUsed: _balanceUsed, lastCheckinAt: _lastCheckinAt, lastBalanceRefresh: _lastBalanceRefresh, ...row }) => row),
     accountTokens,
     tokenRoutes,
@@ -1504,6 +1530,8 @@ function coerceAccountsSection(input: unknown): AccountsBackupSection | null {
   return {
     sites,
     siteApiEndpoints,
+    intelligenceProbeKeys: Array.isArray(input.intelligenceProbeKeys) ? input.intelligenceProbeKeys as Array<typeof schema.intelligenceProbeKeys.$inferSelect> : undefined,
+    intelligenceProbeLogs: Array.isArray(input.intelligenceProbeLogs) ? input.intelligenceProbeLogs as IntelligenceLogRow[] : undefined,
     accounts,
     accountTokens,
     tokenRoutes,
@@ -1604,6 +1632,8 @@ async function importAccountsSection(section: AccountsBackupSection): Promise<vo
     await tx.delete(schema.tokenRoutes).run();
     await tx.delete(schema.tokenModelAvailability).run();
     await tx.delete(schema.modelAvailability).run();
+    await tx.delete(schema.intelligenceProbeLogs).run();
+    await tx.delete(schema.intelligenceProbeKeys).run();
     await tx.delete(schema.accountTokens).run();
     await tx.delete(schema.accounts).run();
     await tx.delete(schema.sites).run();
@@ -1665,6 +1695,7 @@ async function importAccountsSection(section: AccountsBackupSection): Promise<vo
         unitCost: row.unitCost,
         valueScore: row.valueScore,
         status: row.status,
+        intelligenceBlocked: row.intelligenceBlocked ?? false,
         isPinned: row.isPinned ?? false,
         sortOrder: row.sortOrder ?? 0,
         checkinEnabled: row.checkinEnabled,
@@ -1687,8 +1718,31 @@ async function importAccountsSection(section: AccountsBackupSection): Promise<vo
         source: row.source,
         enabled: row.enabled,
         isDefault: row.isDefault,
+        intelligenceBlocked: row.intelligenceBlocked ?? false,
+        manualDisabled: row.manualDisabled ?? (row.enabled === false && row.valueStatus !== 'masked_pending'),
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
+      }).run();
+    }
+
+    for (const row of section.intelligenceProbeKeys || []) {
+      await tx.insert(schema.intelligenceProbeKeys).values(row).run();
+    }
+
+    // Keep local history when importing connections, remapping references by
+    // credential identity. Importing a backup never extends artwork retention.
+    const probeLogs = new Map(retainedIntelligenceLogs(section.intelligenceProbeLogs || []).map((row) => [row.id, row]));
+    for (const { siteKey, accountKey, tokenKey, ...row } of runtimeState.intelligenceProbeLogs) {
+      const siteId = siteKey ? (importedIndexes.siteIdByKey.get(siteKey) ?? null) : null;
+      const accountId = accountKey ? (importedIndexes.accountIdByKey.get(accountKey) ?? null) : null;
+      const tokenId = tokenKey ? (importedIndexes.tokenIdByKey.get(tokenKey) ?? null) : null;
+      probeLogs.set(row.id, { ...row, siteId, accountId, tokenId,
+        keyId: tokenId ? `token:${tokenId}` : !tokenKey && accountId ? `account:${accountId}` : row.keyId });
+    }
+    for (const row of retainedIntelligenceLogs([...probeLogs.values()])) {
+      await tx.insert(schema.intelligenceProbeLogs).values({ ...row,
+        // An imported running task has no local owner and must not be resumed.
+        ...(row.status === 'running' ? { status: 'error', reason: '备份恢复，检测已中断', finishedAt: new Date().toISOString() } : {}),
       }).run();
     }
 

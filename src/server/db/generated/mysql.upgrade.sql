@@ -1,1 +1,9 @@
-ALTER TABLE `proxy_logs` ADD COLUMN `downstream_rate_range_snapshot` JSON;
+CREATE TABLE IF NOT EXISTS `intelligence_probe_keys` (`id` VARCHAR(191) NOT NULL PRIMARY KEY, `account_id` INT NOT NULL, `token_id` INT, `mode` VARCHAR(191) NOT NULL DEFAULT 'auto', `model` TEXT, `last_run_at` VARCHAR(191), `last_quality` TEXT, `last_reason` TEXT, `last_model` TEXT, `last_run_id` TEXT, FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE CASCADE, FOREIGN KEY (`token_id`) REFERENCES `account_tokens`(`id`) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS `intelligence_probe_logs` (`id` VARCHAR(191) NOT NULL PRIMARY KEY, `run_id` TEXT NOT NULL, `key_id` TEXT NOT NULL, `site_name` TEXT NOT NULL, `key_name` TEXT NOT NULL, `site_id` INT, `account_id` INT, `token_id` INT, `model` TEXT NOT NULL, `rate` DOUBLE, `attempt` INT NOT NULL, `status` TEXT NOT NULL, `reason` TEXT, `has_html` BOOLEAN NOT NULL DEFAULT false, `result_json` JSON, `started_at` VARCHAR(191) NOT NULL, `finished_at` VARCHAR(191), `expires_at` VARCHAR(191) NOT NULL, FOREIGN KEY (`account_id`) REFERENCES `accounts`(`id`) ON DELETE SET NULL, FOREIGN KEY (`site_id`) REFERENCES `sites`(`id`) ON DELETE SET NULL, FOREIGN KEY (`token_id`) REFERENCES `account_tokens`(`id`) ON DELETE SET NULL);
+ALTER TABLE `account_tokens` ADD COLUMN `intelligence_blocked` BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE `account_tokens` ADD COLUMN `manual_disabled` BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE `accounts` ADD COLUMN `intelligence_blocked` BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX `intelligence_probe_keys_account_idx` ON `intelligence_probe_keys` (`account_id`);
+CREATE INDEX `intelligence_probe_logs_expires_idx` ON `intelligence_probe_logs` (`expires_at`);
+CREATE INDEX `intelligence_probe_logs_key_started_idx` ON `intelligence_probe_logs` (`key_id`(191), `started_at`);
+CREATE INDEX `intelligence_probe_logs_started_idx` ON `intelligence_probe_logs` (`started_at`);

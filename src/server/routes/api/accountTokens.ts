@@ -599,6 +599,7 @@ export async function accountTokensRoutes(app: FastifyInstance) {
           valueStatus,
           source: body.source || 'manual',
           enabled,
+          manualDisabled: valueStatus === ACCOUNT_TOKEN_VALUE_STATUS_READY && body.enabled === false,
           isDefault,
           createdAt: now,
           updatedAt: now,
@@ -877,7 +878,7 @@ export async function accountTokensRoutes(app: FastifyInstance) {
       const validIds = enableDisableValidIds;
       if (validIds.length > 0) {
         await db.update(schema.accountTokens)
-          .set({ enabled: action === 'enable', updatedAt: new Date().toISOString() })
+          .set({ enabled: action === 'enable', manualDisabled: action === 'disable', updatedAt: new Date().toISOString() })
           .where(inArray(schema.accountTokens.id, validIds))
           .run();
         if (action === 'disable') {
@@ -962,7 +963,10 @@ export async function accountTokensRoutes(app: FastifyInstance) {
       updates.enabled = false;
       updates.isDefault = false;
     } else {
-      if (body.enabled !== undefined) updates.enabled = body.enabled;
+      if (body.enabled !== undefined) {
+        updates.enabled = body.enabled;
+        updates.manualDisabled = !body.enabled;
+      }
       if (body.isDefault !== undefined) updates.isDefault = body.isDefault;
     }
     if (body.source !== undefined) updates.source = body.source;

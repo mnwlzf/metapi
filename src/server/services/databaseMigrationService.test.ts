@@ -1,6 +1,7 @@
 import currentContractJson from '../db/generated/schemaContract.json' with { type: 'json' };
 import type { SchemaContract } from '../db/schemaContract.js';
 import { describe, expect, it, vi } from 'vitest';
+vi.mock('../db/index.js', () => ({ db: {}, schema: {} }));
 import {
   __databaseMigrationServiceTestUtils,
   maskConnectionString,
@@ -26,6 +27,8 @@ function createDbSchemaMock() {
     siteDisabledModels: { __table: 'siteDisabledModels' },
     accounts: { __table: 'accounts' },
     accountTokens: { __table: 'accountTokens' },
+    intelligenceProbeKeys: { __table: 'intelligenceProbeKeys' },
+    intelligenceProbeLogs: { __table: 'intelligenceProbeLogs' },
     checkinLogs: { __table: 'checkinLogs' },
     modelAvailability: { __table: 'modelAvailability' },
     tokenModelAvailability: { __table: 'tokenModelAvailability' },

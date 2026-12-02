@@ -3,10 +3,24 @@ import {
   calculateWeightedSelection,
   getCandidateEligibilityReasons,
   resolveModelDiscoveryStalenessMultiplier,
+  resolveChannelTokenValue,
 } from './tokenRouterSelectionEngine.js';
 import { EMPTY_DOWNSTREAM_ROUTING_POLICY } from './downstreamPolicyTypes.js';
 
 const NOW_ISO = '2026-10-26T00:00:00.000Z';
+
+describe('intelligence quarantine credential filtering', () => {
+  it('filters quarantined direct keys without making a healthy sibling key unavailable', () => {
+    const direct = { channel: { tokenId: null }, account: { apiToken: 'sk-direct', intelligenceBlocked: true }, token: null };
+    expect(resolveChannelTokenValue(direct as never)).toBeNull();
+    expect(resolveChannelTokenValue({ ...direct, account: { ...direct.account, intelligenceBlocked: false } } as never)).toBe('sk-direct');
+    const managed = { channel: { tokenId: 1 }, account: { intelligenceBlocked: false },
+      token: { token: 'sk-managed', enabled: true, valueStatus: 'ready', intelligenceBlocked: true, manualDisabled: false } };
+    expect(resolveChannelTokenValue(managed as never)).toBeNull();
+    expect(resolveChannelTokenValue({ ...managed, token: { ...managed.token, intelligenceBlocked: false } } as never)).toBe('sk-managed');
+    expect(resolveChannelTokenValue({ ...managed, token: { ...managed.token, intelligenceBlocked: false, manualDisabled: true } } as never)).toBeNull();
+  });
+});
 
 function coolingCandidate(cooldownUntil: string | null) {
   return {

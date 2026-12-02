@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// These formatting helpers do not use persistence. Keep importing the service
+// from implicitly opening an unmigrated database in this pure unit suite.
+vi.mock('../db/index.js', () => ({ db: {}, schema: {} }));
 import { maskToken, normalizeTokenForDisplay } from './accountTokenService.js';
 
 describe('maskToken', () => {

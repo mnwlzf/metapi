@@ -1881,6 +1881,7 @@ export async function rebuildTokenRoutesFromAvailability() {
   }
 
   for (const row of accountRows) {
+    if (row.accounts.intelligenceBlocked) continue;
     if (!supportsDirectAccountRoutingConnection(row.accounts)) continue;
     addModelCandidate(row.model_availability.modelName, row.accounts.id, null, row.accounts.siteId);
   }

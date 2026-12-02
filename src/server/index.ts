@@ -38,6 +38,8 @@ import { peerRoutes } from './routes/api/peer.js';
 import { siteAnnouncementsRoutes } from './routes/api/siteAnnouncements.js';
 import { updateCenterRoutes } from './routes/api/updateCenter.js';
 import { registerProbeLogsRoutes } from './routes/api/probeLogs.js';
+import { intelligenceProbeRoutes } from './routes/api/intelligenceProbe.js';
+import { startIntelligenceProbeScheduler, stopIntelligenceProbeScheduler } from './services/intelligenceProbeService.js';
 import { proxyRoutes } from './routes/proxy/router.js';
 import { startScheduler, stopScheduler } from './services/checkinScheduler.js';
 import * as routeRefreshWorkflow from './services/routeRefreshWorkflow.js';
@@ -394,6 +396,7 @@ await app.register(peerRoutes);
 
 // Register probe logs routes
 await app.register(registerProbeLogsRoutes);
+await app.register(intelligenceProbeRoutes);
 
 // Register OpenAI-compatible proxy routes
 await app.register(proxyRoutes);
@@ -453,6 +456,7 @@ await startScheduler();
 await reloadBackupWebdavScheduler();
 startSiteAnnouncementPolling();
 startChannelProbeScheduler();
+await startIntelligenceProbeScheduler();
 startSub2ApiManagedRefreshScheduler();
 startUpdateCenterPolling();
 void finalizeOtaOnBoot();
@@ -470,6 +474,7 @@ app.addHook('onClose', async () => {
   stopProxyFileRetentionService();
   stopProxyLogRetentionService();
   stopChannelProbeScheduler();
+  await stopIntelligenceProbeScheduler();
   await stopUsageAggregationProjectorScheduler();
   await stopAdminSnapshotWarmScheduler();
   await stopUsageCollectionScheduler();

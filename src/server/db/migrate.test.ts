@@ -406,6 +406,8 @@ describe('sqlite migrate bootstrap', () => {
       '0010_proxy_logs_downstream_api_key',
       '0011_downstream_api_key_metadata',
       '0012_account_token_value_status',
+      // 0057 classifies disabled keys using value_status from 0012.
+      '0057_intelligence_probe',
       '0013_oauth_multi_provider',
       // 0008 creates downstream_api_keys, so later table-dependent migrations
       // must stay missing in this partial-journal fixture too.
@@ -695,6 +697,6 @@ describe('sqlite migrate bootstrap', () => {
     const sqliteModule = await import('./migrate.js');
     expect(
       (sqliteModule.__migrateTestUtils as { resolveSqliteDbPath: () => string }).resolveSqliteDbPath(),
-    ).toBe('/tmp/some/hub.db');
+    ).toBe(resolve('/tmp/some/hub.db'));
   });
 });

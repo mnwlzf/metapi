@@ -29,6 +29,7 @@ import type {
 } from '../server/contracts/settingsRoutePayloads.js';
 import { tr } from './i18n.js';
 import type { UsageCollectionConfig, UsageOverview } from '../server/shared/upstreamUsage.js';
+import type { IntelligenceSettings, IntelligenceTarget, IntelligenceKeyPolicy, IntelligenceLog } from '../server/contracts/intelligenceProbe.js';
 
 type BufferLike = {
   from(data: ArrayBuffer): { toString(encoding: 'base64'): string };
@@ -660,6 +661,14 @@ export type DownstreamApiKeyTrendResponse = {
 };
 
 export const api = {
+  getIntelligenceOverview: () => request<{ settings: IntelligenceSettings; sites: Array<{ id: number; name: string }>; targets: IntelligenceTarget[] }>('/api/intelligence-probe'),
+  saveIntelligenceSettings: (settings: IntelligenceSettings) => request('/api/intelligence-probe/settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  saveIntelligenceKey: (id: string, policy: IntelligenceKeyPolicy) => request(`/api/intelligence-probe/keys/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(policy) }),
+  runIntelligenceTests: (keyIds?: string[]) => request<{ queued: number; skipped: number }>('/api/intelligence-probe/run', { method: 'POST', body: JSON.stringify({ keyIds }) }),
+  cancelIntelligenceTests: () => request('/api/intelligence-probe/cancel', { method: 'POST' }),
+  getIntelligenceLogs: (params: { page: number; pageSize: number; siteId?: number; keyId?: string; status?: string }) =>
+    request<{ items: IntelligenceLog[]; total: number }>(`/api/intelligence-probe/logs${buildQueryString(params)}`),
+  getIntelligenceLog: (id: string) => request<IntelligenceLog & { html: string | null; resultJson: string | null }>(`/api/intelligence-probe/logs/${encodeURIComponent(id)}`),
   getConsumption: () => request('/api/consumption') as Promise<UsageOverview>,
   getConsumptionSettings: () => request('/api/consumption/settings') as Promise<UsageCollectionConfig>,
   saveConsumptionSettings: (settings: UsageCollectionConfig) => request('/api/consumption/settings', { method: 'PUT', body: JSON.stringify(settings) }) as Promise<UsageCollectionConfig>,

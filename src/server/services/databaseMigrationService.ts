@@ -33,6 +33,8 @@ type BackupSnapshot = {
     siteDisabledModels: Array<Record<string, unknown>>;
     accounts: Array<Record<string, unknown>>;
     accountTokens: Array<Record<string, unknown>>;
+    intelligenceProbeKeys?: Array<Record<string, unknown>>;
+    intelligenceProbeLogs?: Array<Record<string, unknown>>;
     checkinLogs: Array<Record<string, unknown>>;
     modelAvailability: Array<Record<string, unknown>>;
     tokenModelAvailability: Array<Record<string, unknown>>;
@@ -277,6 +279,9 @@ async function toBackupSnapshot(): Promise<BackupSnapshot> {
       siteDisabledModels: await db.select().from(schema.siteDisabledModels).all() as Array<Record<string, unknown>>,
       accounts: await db.select().from(schema.accounts).all() as Array<Record<string, unknown>>,
       accountTokens: await db.select().from(schema.accountTokens).all() as Array<Record<string, unknown>>,
+      intelligenceProbeKeys: await db.select().from(schema.intelligenceProbeKeys).all() as Array<Record<string, unknown>>,
+      intelligenceProbeLogs: (await db.select().from(schema.intelligenceProbeLogs).all() as Array<Record<string, unknown>>)
+        .filter((row) => String(row.expiresAt) > new Date().toISOString()),
       checkinLogs: await db.select().from(schema.checkinLogs).all() as Array<Record<string, unknown>>,
       modelAvailability: await db.select().from(schema.modelAvailability).all() as Array<Record<string, unknown>>,
       tokenModelAvailability: await db.select().from(schema.tokenModelAvailability).all() as Array<Record<string, unknown>>,
@@ -314,6 +319,8 @@ async function clearTargetData(client: SqlClient): Promise<void> {
     // makes the projector skip the freshly imported logs entirely.
     'analytics_projection_checkpoints',
     'admin_snapshots',
+    'intelligence_probe_logs',
+    'intelligence_probe_keys',
     'proxy_debug_attempts',
     'proxy_debug_traces',
     'site_hour_usage',
@@ -475,7 +482,7 @@ function buildStatements(
   for (const row of snapshot.accounts.accounts) {
     statements.push({
       table: 'accounts',
-      columns: ['id', 'site_id', 'username', 'access_token', 'api_token', 'balance', 'balance_used', 'quota', 'unit_cost', 'value_score', 'status', 'is_pinned', 'sort_order', 'checkin_enabled', 'last_checkin_at', 'last_balance_refresh', 'extra_config', 'created_at', 'updated_at'],
+      columns: ['id', 'site_id', 'username', 'access_token', 'api_token', 'balance', 'balance_used', 'quota', 'unit_cost', 'value_score', 'status', 'is_pinned', 'sort_order', 'checkin_enabled', 'last_checkin_at', 'last_balance_refresh', 'extra_config', 'created_at', 'updated_at', 'intelligence_blocked'],
       values: [
         asNumber(row.id, 0),
         asNumber(row.siteId, 0),
@@ -496,6 +503,7 @@ function buildStatements(
         serializeColumnValue('accounts', 'extra_config', row.extraConfig, contract),
         asNullableString(row.createdAt),
         asNullableString(row.updatedAt),
+        asBoolean(row.intelligenceBlocked, false),
       ],
     });
   }
@@ -503,7 +511,7 @@ function buildStatements(
   for (const row of snapshot.accounts.accountTokens) {
     statements.push({
       table: 'account_tokens',
-      columns: ['id', 'account_id', 'name', 'token', 'token_group', 'value_status', 'source', 'enabled', 'is_default', 'created_at', 'updated_at'],
+      columns: ['id', 'account_id', 'name', 'token', 'token_group', 'value_status', 'source', 'enabled', 'is_default', 'created_at', 'updated_at', 'intelligence_blocked', 'manual_disabled'],
       values: [
         asNumber(row.id, 0),
         asNumber(row.accountId, 0),
@@ -516,8 +524,30 @@ function buildStatements(
         asBoolean(row.isDefault, false),
         asNullableString(row.createdAt),
         asNullableString(row.updatedAt),
+        asBoolean(row.intelligenceBlocked, false),
+        asBoolean(row.manualDisabled, row.enabled === false && row.valueStatus !== 'masked_pending'),
       ],
     });
+  }
+
+  for (const [table, rows, mapping] of [
+    ['intelligence_probe_keys', snapshot.accounts.intelligenceProbeKeys || [], {
+      id: 'id', account_id: 'accountId', token_id: 'tokenId', mode: 'mode', model: 'model', last_run_at: 'lastRunAt',
+      last_quality: 'lastQuality', last_reason: 'lastReason', last_model: 'lastModel', last_run_id: 'lastRunId',
+    }],
+    ['intelligence_probe_logs', snapshot.accounts.intelligenceProbeLogs || [], {
+      id: 'id', run_id: 'runId', key_id: 'keyId', site_name: 'siteName', key_name: 'keyName', site_id: 'siteId',
+      account_id: 'accountId', token_id: 'tokenId', model: 'model', rate: 'rate', attempt: 'attempt', status: 'status',
+      reason: 'reason', has_html: 'hasHtml', result_json: 'resultJson', started_at: 'startedAt', finished_at: 'finishedAt', expires_at: 'expiresAt',
+    }],
+  ] as Array<[string, Array<Record<string, unknown>>, Record<string, string>]>) {
+    for (const row of rows) {
+      const entries = Object.entries(mapping);
+      statements.push({ table, columns: entries.map(([column]) => column), values: entries.map(([column, property]) =>
+        getColumnLogicalType(table, column, contract) === 'boolean' ? asBoolean(row[property], false)
+          : getColumnLogicalType(table, column, contract) === 'integer' || getColumnLogicalType(table, column, contract) === 'real'
+            ? asNumber(row[property], null) : serializeColumnValue(table, column, row[property] ?? null, contract)) });
+    }
   }
 
   for (const row of snapshot.accounts.checkinLogs) {

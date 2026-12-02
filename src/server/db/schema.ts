@@ -164,6 +164,7 @@ export const accounts = sqliteTable('accounts', {
   unitCost: real('unit_cost'),
   valueScore: real('value_score').default(0),
   status: text('status').default('active'), // 'active' | 'disabled' | 'expired'
+  intelligenceBlocked: integer('intelligence_blocked', { mode: 'boolean' }).notNull().default(false),
   isPinned: integer('is_pinned', { mode: 'boolean' }).default(false),
   sortOrder: integer('sort_order').default(0),
   checkinEnabled: integer('checkin_enabled', { mode: 'boolean' }).default(true),
@@ -188,12 +189,57 @@ export const accountTokens = sqliteTable('account_tokens', {
   source: text('source').default('manual'), // 'manual' | 'sync' | 'legacy'
   enabled: integer('enabled', { mode: 'boolean' }).default(true),
   isDefault: integer('is_default', { mode: 'boolean' }).default(false),
+  manualDisabled: integer('manual_disabled', { mode: 'boolean' }).notNull().default(false),
+  intelligenceBlocked: integer('intelligence_blocked', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').default(sql`(datetime('now'))`),
   updatedAt: text('updated_at').default(sql`(datetime('now'))`),
 }, (table) => ({
   accountIdIdx: index('account_tokens_account_id_idx').on(table.accountId),
   accountEnabledIdx: index('account_tokens_account_enabled_idx').on(table.accountId, table.enabled),
   enabledIdx: index('account_tokens_enabled_idx').on(table.enabled),
+}));
+
+// Manual enablement stays on accounts/account_tokens; intelligence quarantine is
+// independent so neither a successful probe nor upstream sync can enable a
+// credential the operator disabled.
+export const intelligenceProbeKeys = sqliteTable('intelligence_probe_keys', {
+  id: text('id').primaryKey(),
+  accountId: integer('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  tokenId: integer('token_id').references(() => accountTokens.id, { onDelete: 'cascade' }),
+  mode: text('mode').notNull().default('auto'),
+  model: text('model'),
+  lastRunAt: text('last_run_at'),
+  lastQuality: text('last_quality'),
+  lastReason: text('last_reason'),
+  lastModel: text('last_model'),
+  lastRunId: text('last_run_id'),
+}, (table) => ({
+  accountIdx: index('intelligence_probe_keys_account_idx').on(table.accountId),
+}));
+
+export const intelligenceProbeLogs = sqliteTable('intelligence_probe_logs', {
+  id: text('id').primaryKey(),
+  runId: text('run_id').notNull(),
+  keyId: text('key_id').notNull(),
+  siteName: text('site_name').notNull(),
+  keyName: text('key_name').notNull(),
+  siteId: integer('site_id').references(() => sites.id, { onDelete: 'set null' }),
+  accountId: integer('account_id').references(() => accounts.id, { onDelete: 'set null' }),
+  tokenId: integer('token_id').references(() => accountTokens.id, { onDelete: 'set null' }),
+  model: text('model').notNull(),
+  rate: real('rate'),
+  attempt: integer('attempt').notNull(),
+  status: text('status').notNull(),
+  reason: text('reason'),
+  hasHtml: integer('has_html', { mode: 'boolean' }).notNull().default(false),
+  resultJson: text('result_json'),
+  startedAt: text('started_at').notNull(),
+  finishedAt: text('finished_at'),
+  expiresAt: text('expires_at').notNull(),
+}, (table) => ({
+  expiresIdx: index('intelligence_probe_logs_expires_idx').on(table.expiresAt),
+  keyStartedIdx: index('intelligence_probe_logs_key_started_idx').on(table.keyId, table.startedAt),
+  startedIdx: index('intelligence_probe_logs_started_idx').on(table.startedAt),
 }));
 
 export const checkinLogs = sqliteTable('checkin_logs', {
