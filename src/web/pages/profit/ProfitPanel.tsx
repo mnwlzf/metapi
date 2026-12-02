@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
 import { useIsMobile } from '../../components/useIsMobile.js';
 import { tr } from '../../i18n.js';
@@ -302,6 +302,7 @@ export default function ProfitPanel() {
               {tr('数据连接')}
             </button>
           </div>
+          <Link className="btn btn-ghost" to="/profit/exclusions">{tr('排除配置')}</Link>
           <button
             type="button"
             className="btn btn-ghost"
