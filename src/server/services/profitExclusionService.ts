@@ -23,6 +23,7 @@ export async function readExclusionWorkspace(search = ''): Promise<ProfitExclusi
       truncated: false,
       groupIds: scope.groupIds,
       exclusions: scope.exclusions,
+      excludedGroupIds: scope.excludedGroupIds,
     };
   }
 
@@ -33,5 +34,6 @@ export async function readExclusionWorkspace(search = ''): Promise<ProfitExclusi
     truncated: dimensions.dimensions.truncated,
     groupIds: scope.groupIds,
     exclusions: scope.exclusions,
+    excludedGroupIds: scope.excludedGroupIds,
   };
 }

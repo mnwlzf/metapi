@@ -23,9 +23,10 @@ const SETTING_KEY = 'profit_scope';
 export type ProfitScope = {
   groupIds: number[];
   exclusions: ProfitExclusion[];
+  excludedGroupIds: number[];
 };
 
-const EMPTY: ProfitScope = { groupIds: [], exclusions: [] };
+const EMPTY: ProfitScope = { groupIds: [], exclusions: [], excludedGroupIds: [] };
 
 function toId(value: unknown): number | null {
   const parsed = typeof value === 'number' ? value : Number(value);
@@ -80,6 +81,7 @@ export async function readProfitScope(): Promise<ProfitScope> {
       // A legacy user-only exclusion list cannot be mapped to pairs without the
       // groups it applied to, so it is dropped: silence beats a guessed scope.
       exclusions: normalizeExclusions(parsed.exclusions),
+      excludedGroupIds: normalizeIds(parsed.excludedGroupIds),
     };
   } catch {
     return EMPTY;
@@ -88,26 +90,30 @@ export async function readProfitScope(): Promise<ProfitScope> {
 
 export async function saveProfitScope(input: unknown): Promise<ProfitScope> {
   const raw = (input ?? {}) as Record<string, unknown>;
+  const current = await readProfitScope();
   const scope: ProfitScope = {
     groupIds: normalizeIds(raw.groupIds),
     exclusions: normalizeExclusions(raw.exclusions),
+    // Older clients and the ownership picker do not edit whole-group rules.
+    excludedGroupIds: raw.excludedGroupIds === undefined ? current.excludedGroupIds : normalizeIds(raw.excludedGroupIds),
   };
   await upsertSetting(SETTING_KEY, scope);
   return scope;
 }
 
 /**
- * Replace the exclusion pairs only.
+ * Replace exclusion pairs and optionally whole-group rules.
  *
  * The exclusion config page has no opinion about which groups are ours, and it
  * must never be able to clear that decision: reading first makes the two writers
- * (this page and the profit workspace) edit disjoint halves of one record.
+ * (this page and the profit workspace) preserve the other page's group rules.
  */
-export async function saveProfitExclusions(input: unknown): Promise<ProfitScope> {
+export async function saveProfitExclusions(input: unknown, excludedGroupIds?: unknown): Promise<ProfitScope> {
   const current = await readProfitScope();
   const scope: ProfitScope = {
     groupIds: current.groupIds,
     exclusions: normalizeExclusions(input),
+    excludedGroupIds: excludedGroupIds === undefined ? current.excludedGroupIds : normalizeIds(excludedGroupIds),
   };
   await upsertSetting(SETTING_KEY, scope);
   return scope;

@@ -12,7 +12,7 @@ import { readExclusionWorkspace } from './profitExclusionService.js';
 
 describe('exclusion workspace', () => {
   beforeEach(() => {
-    mocks.scope.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 7, userId: 5 }] });
+    mocks.scope.mockResolvedValue({ groupIds: [7], exclusions: [{ groupId: 7, userId: 5 }], excludedGroupIds: [11] });
   });
 
   it('returns the platform catalog next to the saved pairs', async () => {
@@ -31,7 +31,7 @@ describe('exclusion workspace', () => {
     expect(workspace).toMatchObject({
       status: 'ok',
       groupIds: [7],
-      exclusions: [{ groupId: 7, userId: 5 }],
+      exclusions: [{ groupId: 7, userId: 5 }], excludedGroupIds: [11],
       truncated: false,
     });
     expect(workspace.groups).toHaveLength(1);
@@ -48,7 +48,7 @@ describe('exclusion workspace', () => {
       groups: [],
       users: [],
       groupIds: [7],
-      exclusions: [{ groupId: 7, userId: 5 }],
+      exclusions: [{ groupId: 7, userId: 5 }], excludedGroupIds: [11],
     });
   });
 

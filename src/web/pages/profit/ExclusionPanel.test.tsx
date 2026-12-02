@@ -24,6 +24,7 @@ function workspace(overrides: Partial<ProfitExclusionWorkspace> = {}): ProfitExc
     status: 'ok',
     groupIds: [7],
     exclusions: [{ groupId: 7, userId: 5 }],
+    excludedGroupIds: [],
     truncated: false,
     // Group 11 has no usage today and still has to be configurable.
     groups: [
@@ -72,7 +73,11 @@ function checkbox(label: string) {
 beforeEach(() => {
   mocks.mobile = false;
   mocks.workspace.mockResolvedValue(workspace());
-  mocks.save.mockImplementation(async (pairs: ProfitExclusion[]) => ({ groupIds: [7], exclusions: pairs }));
+  mocks.save.mockImplementation(async (pairs: ProfitExclusion[], excludedGroupIds: number[] = []) => {
+    const saved = { groupIds: [7], exclusions: pairs, excludedGroupIds };
+    mocks.workspace.mockResolvedValue(workspace(saved));
+    return saved;
+  });
 });
 
 afterEach(() => {
@@ -154,11 +159,46 @@ describe('exclusion config page', () => {
       truncated: false,
       groupIds: [],
       exclusions: [],
+      excludedGroupIds: [],
     });
 
     await mount();
 
     expect(bodyText()).toContain('还没有连接下游数据库');
     expect(bodyText()).toContain('去配置连接');
+  });
+
+  it.each([false, true])('saves whole-group exclusions and restores preserved user rules (mobile=%s)', async (mobile) => {
+    mocks.mobile = mobile;
+    await mount();
+    await act(async () => { checkbox('整组不计入收入')!.props.onChange(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(mocks.save).toHaveBeenLastCalledWith([{ groupId: 7, userId: 5 }], [7]);
+    expect(checkbox('other 不计入')!.props).toMatchObject({ checked: true, disabled: true });
+    await act(async () => { checkbox('other 不计入')!.props.onChange(); });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    await act(async () => { checkbox('整组不计入收入')!.props.onChange(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(mocks.save).toHaveBeenLastCalledWith([{ groupId: 7, userId: 5 }], []);
+    expect(checkbox('me 不计入')!.props).toMatchObject({ checked: true, disabled: false });
+    expect(checkbox('other 不计入')!.props).toMatchObject({ checked: false, disabled: false });
+  });
+
+  it('rolls back the whole-group toggle on save failure', async () => {
+    mocks.save.mockRejectedValue(new Error('保存失败，请重试'));
+    await mount();
+    await act(async () => { checkbox('整组不计入收入')!.props.onChange(); });
+    expect(checkbox('整组不计入收入')!.props.checked).toBe(false);
+    expect(checkbox('other 不计入')!.props.disabled).toBe(false);
+    expect(checkbox('me 不计入')!.props.checked).toBe(true);
+    expect(bodyText()).toContain('保存失败，请重试');
+  });
+
+  it('keeps a whole-group rule configurable after its group leaves the catalog', async () => {
+    mocks.workspace.mockResolvedValue(workspace({ groups: [], exclusions: [], excludedGroupIds: [12] }));
+    await mount();
+    expect(bodyText()).toContain('#12');
+    expect(bodyText()).toContain('整组排除');
+    expect(checkbox('整组不计入收入')!.props.checked).toBe(true);
   });
 });

@@ -124,6 +124,23 @@
   background: var(--color-bg-inset);
 }
 
+.excl-group-rule {
+  padding: 14px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.excl-group-rule label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.excl-group-rule input { margin-top: 3px; accent-color: var(--color-danger); }
+.excl-group-rule small { display: block; margin-top: 5px; font-size: 12px; line-height: 1.6; color: var(--color-text-secondary); }
+.excl-group-rule p { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--color-warning); }
+
 .excl-search {
   padding: 10px 12px 8px;
 }

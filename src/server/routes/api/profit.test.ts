@@ -48,12 +48,12 @@ const UNCONFIGURED: ProfitOverview = {
     oldestAsOf: '2026-12-02T03:38:14.342Z',
     newestAsOf: '2026-12-02T03:38:14.342Z',
   },
-  downstream: { amount: null, requests: null, excluded: 0, configured: false, source: 'live' },
+  downstream: { amount: null, requests: null, excluded: 0, excludedByUser: 0, excludedByGroup: 0, configured: false, source: 'live' },
   profit: { amount: null, margin: null, low: null, high: null },
   groups: [],
   users: [],
   notices: [{ code: 'downstream-db-unconfigured', level: 'info' }],
-  filters: { groupIds: [], excludeUserIds: [] },
+  filters: { groupIds: [], exclusions: [], excludedGroupIds: [] },
 };
 
 describe('profit API adapters', () => {
@@ -227,7 +227,28 @@ describe('profit API adapters', () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(mocks.saveExclusions).toHaveBeenCalledWith([{ groupId: 9, userId: 3 }]);
+    expect(mocks.saveExclusions).toHaveBeenCalledWith([{ groupId: 9, userId: 3 }], undefined);
     expect(mocks.saveScope).not.toHaveBeenCalled();
+  });
+
+  it('passes whole-group exclusions through and returns the saved rules', async () => {
+    const instance = await app();
+    const rules = { groupIds: [7], exclusions: [{ groupId: 7, userId: 5 }], excludedGroupIds: [7, 11] };
+    mocks.saveExclusions.mockResolvedValue(rules);
+    const response = await instance.inject({
+      method: 'PUT', url: '/api/profit/exclusions',
+      payload: { exclusions: rules.exclusions, excludedGroupIds: rules.excludedGroupIds },
+    });
+    expect(mocks.saveExclusions).toHaveBeenCalledWith(rules.exclusions, [7, 11]);
+    expect(response.json()).toEqual(rules);
+  });
+
+  it('preserves the distinction between unspecified and explicitly empty pairs', async () => {
+    const instance = await app();
+    mocks.overview.mockResolvedValue(UNCONFIGURED);
+    await instance.inject('/api/profit/overview?groupIds=7&excludePairs=');
+    expect(mocks.overview).toHaveBeenLastCalledWith(expect.objectContaining({ exclusions: [] }));
+    await instance.inject('/api/profit/overview?groupIds=7');
+    expect(mocks.overview).toHaveBeenLastCalledWith(expect.objectContaining({ exclusions: undefined }));
   });
 });

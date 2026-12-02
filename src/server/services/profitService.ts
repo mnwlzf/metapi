@@ -70,7 +70,11 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   // The saved list is the global default: a caller that says nothing about pairs
   // gets the operator's standing decisions, so they hold for every day instead of
   // being re-entered per view. An explicit list still wins.
-  const exclusions = normalizeExclusions(query.exclusions ?? (await readProfitScope()).exclusions);
+  const savedScope = await readProfitScope();
+  const exclusions = normalizeExclusions(query.exclusions ?? savedScope.exclusions);
+  // Whole-group rules are standing accounting decisions, independent of URL
+  // ownership filters, and apply equally to live and archived grain.
+  const excludedGroupIds = normalizeIds(savedScope.excludedGroupIds);
   const closed = day < today;
 
   const sites = await loadSites();
@@ -80,7 +84,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     ? await buildSettledUpstream(day, sites, archive)
     : await buildTodayUpstream(day, timeZone, sites);
 
-  const downstream = await buildDownstream({ day, timeZone, groupIds, exclusions, archive });
+  const downstream = await buildDownstream({ day, timeZone, groupIds, exclusions, excludedGroupIds, archive });
 
   const notices = buildNotices(mode, upstream, downstream, sites.length);
   const profit = buildProfit(mode, upstream, downstream.summary);
@@ -96,7 +100,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     groups: downstream.groups,
     users: downstream.users,
     notices,
-    filters: { groupIds, exclusions },
+    filters: { groupIds, exclusions, excludedGroupIds },
   };
 
   // The archive always stores the complete grain: both the group scope and the
@@ -321,6 +325,7 @@ type DownstreamInput = {
   groupIds: number[];
   /** Group × user pairs dropped from the downstream figure. */
   exclusions: ProfitExclusion[];
+  excludedGroupIds: number[];
   archive: ProfitDayRecord | null;
 };
 
@@ -333,6 +338,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
         requests: null,
         excluded: 0,
         excludedByUser: 0,
+        excludedByGroup: 0,
         configured: grain.status !== 'unconfigured',
         source: 'live',
         detail: grain.detail,
@@ -349,6 +355,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
   // Exclusions are per pair: the same account can be mine in one group and a
   // paying customer in another.
   const excludedPairs = new Set(input.exclusions.map((pair) => `${pair.groupId}:${pair.userId}`));
+  const excludedGroups = new Set(input.excludedGroupIds);
 
   const totalAll = rows.reduce((sum, row) => sum + row.downstream, 0);
 
@@ -358,16 +365,20 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
   let scopedRequests = 0;
   let inScopeAll = 0;
   let excludedByUser = 0;
+  let excludedByGroup = 0;
 
   for (const row of rows) {
     const inScope = hasScope && row.groupId !== null && scope.has(row.groupId);
     const groupKey = row.groupId ?? 0;
     const pairKey = `${groupKey}:${row.userId}`;
     const userExcluded = excludedPairs.has(pairKey);
+    const groupExcluded = row.groupId !== null && excludedGroups.has(row.groupId);
 
     if (inScope) {
       inScopeAll += row.downstream;
-      if (userExcluded) {
+      if (groupExcluded) {
+        excludedByGroup += row.downstream;
+      } else if (userExcluded) {
         excludedByUser += row.downstream;
       } else {
         scopedAmount += row.downstream;
@@ -382,11 +393,12 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
         userName: row.userName || `#${row.userId}`,
         downstream: 0,
         requests: 0,
-        excluded: userExcluded,
+        excluded: groupExcluded || userExcluded,
+        excludedByGroup: groupExcluded,
       };
       user.downstream += row.downstream;
       user.requests += row.requests;
-      user.excluded = userExcluded;
+      user.excluded = groupExcluded || userExcluded;
       userMap.set(pairKey, user);
     }
 
@@ -396,10 +408,13 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
       groupId: row.groupId ?? 0,
       groupName: row.groupName || (row.groupId === null ? '' : `#${row.groupId}`),
       downstream: 0,
+      revenue: 0,
       requests: 0,
       selected: row.groupId !== null && scope.has(row.groupId),
+      excluded: groupExcluded,
     };
     group.downstream += row.downstream;
+    if (inScope && !groupExcluded && !userExcluded) group.revenue += row.downstream;
     group.requests += row.requests;
     group.selected = group.groupId !== 0 && scope.has(group.groupId);
     groupMap.set(row.groupId, group);
@@ -413,6 +428,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
       excluded: hasScope ? totalAll - inScopeAll : 0,
       // Spend inside the claimed groups that the exclusion list removed.
       excludedByUser,
+      excludedByGroup,
       configured: true,
       source: grain.archived ? 'archive' : 'live',
     },

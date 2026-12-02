@@ -106,7 +106,8 @@ export async function profitRoutes(app: FastifyInstance) {
   app.put('/api/profit/exclusions', { preHandler: [mutationGuard] }, async (request) => {
     const body = request.body as unknown;
     const pairs = Array.isArray(body) ? body : (body as Record<string, unknown> | null)?.exclusions;
-    return saveProfitExclusions(pairs);
+    const groupIds = Array.isArray(body) ? undefined : (body as Record<string, unknown> | null)?.excludedGroupIds;
+    return saveProfitExclusions(pairs, groupIds);
   });
 
   app.put('/api/profit/db-config', { preHandler: [mutationGuard] }, async (request, reply) => {

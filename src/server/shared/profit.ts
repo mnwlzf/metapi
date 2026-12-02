@@ -61,6 +61,8 @@ export type ProfitDownstream = {
    * silent.
    */
   excluded: number;
+  /** Spend inside claimed groups excluded by a whole-group rule. */
+  excludedByGroup: number;
   /**
    * Spend inside the claimed groups that was dropped because the group×user pair
    * is on the exclusion list — for example the operator's own account in a group
@@ -99,9 +101,13 @@ export type ProfitGroupRow = {
   groupId: number;
   groupName: string;
   downstream: number;
+  /** Revenue after ownership, whole-group and pair exclusions. */
+  revenue: number;
   requests: number;
   /** Whether this group is part of the operator's declared scope. */
   selected: boolean;
+  /** Whole-group exclusion; ownership remains independent. */
+  excluded: boolean;
 };
 
 export type ProfitUserRow = {
@@ -114,6 +120,8 @@ export type ProfitUserRow = {
   requests: number;
   /** Whether this group × user pair is dropped from the downstream figure. */
   excluded: boolean;
+  /** A whole-group rule takes precedence over this user's saved pair rule. */
+  excludedByGroup: boolean;
 };
 
 /** One excluded group × user pair. */
@@ -148,6 +156,7 @@ export type ProfitOverview = {
     groupIds: number[];
     /** Group × user pairs whose spend is dropped from the downstream figure. */
     exclusions: ProfitExclusion[];
+    excludedGroupIds: number[];
   };
 };
 
@@ -219,4 +228,5 @@ export type ProfitExclusionWorkspace = {
   /** Groups already claimed as ours. Exclusions elsewhere are stored but inert. */
   groupIds: number[];
   exclusions: ProfitExclusion[];
+  excludedGroupIds: number[];
 };

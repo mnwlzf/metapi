@@ -19,7 +19,7 @@ vi.mock('../db/index.js', () => ({
 }));
 vi.mock('../db/upsertSetting.js', () => ({ upsertSetting: mocks.upsert }));
 
-import { readProfitScope, saveProfitExclusions } from './profitScopeStore.js';
+import { readProfitScope, saveProfitExclusions, saveProfitScope } from './profitScopeStore.js';
 
 describe('profit scope store — exclusions only', () => {
   beforeEach(() => {
@@ -38,6 +38,7 @@ describe('profit scope store — exclusions only', () => {
     expect(mocks.upsert).toHaveBeenCalledWith('profit_scope', {
       groupIds: [7, 9],
       exclusions: [{ groupId: 9, userId: 3 }],
+      excludedGroupIds: [],
     });
     // The other page's decision survived the write.
     expect((await readProfitScope()).groupIds).toEqual([7, 9]);
@@ -59,6 +60,22 @@ describe('profit scope store — exclusions only', () => {
   it('clears the list without touching the groups', async () => {
     const saved = await saveProfitExclusions(undefined);
 
-    expect(saved).toEqual({ groupIds: [7, 9], exclusions: [] });
+    expect(saved).toEqual({ groupIds: [7, 9], exclusions: [], excludedGroupIds: [] });
+  });
+
+  it('defaults legacy settings and normalizes whole-group rules', async () => {
+    expect((await readProfitScope()).excludedGroupIds).toEqual([]);
+    const saved = await saveProfitExclusions([{ groupId: 7, userId: 5 }], [9, '7', 9, 0, -1, 1.5, 'bad']);
+    expect(saved.excludedGroupIds).toEqual([7, 9]);
+    expect(await readProfitScope()).toEqual(saved);
+  });
+
+  it('preserves whole-group rules through pair and ownership writes, allowing an explicit clear', async () => {
+    await saveProfitExclusions([{ groupId: 7, userId: 5 }], [7]);
+    expect((await saveProfitExclusions([])).excludedGroupIds).toEqual([7]);
+    expect(await saveProfitScope({ groupIds: [9], exclusions: [{ groupId: 9, userId: 3 }] }))
+      .toEqual({ groupIds: [9], exclusions: [{ groupId: 9, userId: 3 }], excludedGroupIds: [7] });
+    expect(await saveProfitExclusions([{ groupId: 9, userId: 3 }], []))
+      .toEqual({ groupIds: [9], exclusions: [{ groupId: 9, userId: 3 }], excludedGroupIds: [] });
   });
 });

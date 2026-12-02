@@ -40,15 +40,15 @@ function overview(overrides: Partial<ProfitOverview> = {}): ProfitOverview {
       oldestAsOf: '2026-12-02T03:38:14.342Z',
       newestAsOf: '2026-12-02T03:38:14.342Z',
     },
-    downstream: { amount: 30, requests: 300, excluded: 5, excludedByUser: 0, configured: true, source: 'live' },
+    downstream: { amount: 30, requests: 300, excluded: 5, excludedByUser: 0, excludedByGroup: 0, configured: true, source: 'live' },
     profit: { amount: 17.5, margin: 17.5 / 30, low: 17, high: 17.5 },
     groups: [
-      { groupId: 7, groupName: 'mine', downstream: 28, requests: 280, selected: true },
-      { groupId: 9, groupName: 'other', downstream: 2, requests: 20, selected: false },
+      { groupId: 7, groupName: 'mine', downstream: 28, revenue: 28, requests: 280, selected: true, excluded: false },
+      { groupId: 9, groupName: 'other', downstream: 2, revenue: 0, requests: 20, selected: false, excluded: false },
     ],
-    users: [{ groupId: 7, groupName: 'mine', userId: 5, userName: 'u5', downstream: 28, requests: 280, excluded: false }],
+    users: [{ groupId: 7, groupName: 'mine', userId: 5, userName: 'u5', downstream: 28, requests: 280, excluded: false, excludedByGroup: false }],
     notices: [],
-    filters: { groupIds: [7], exclusions: [] },
+    filters: { groupIds: [7], exclusions: [], excludedGroupIds: [] },
     ...overrides,
   };
 }
@@ -137,8 +137,8 @@ describe('profit workspace with a shared downstream platform', () => {
   it('renders one claim box per group, and none for unowned spend', async () => {
     mocks.overview.mockResolvedValue(overview({
       groups: [
-        { groupId: 7, groupName: 'mine', downstream: 28, requests: 280, selected: true },
-        { groupId: 0, groupName: '', downstream: 2, requests: 20, selected: false },
+        { groupId: 7, groupName: 'mine', downstream: 28, revenue: 28, requests: 280, selected: true, excluded: false },
+        { groupId: 0, groupName: '', downstream: 2, revenue: 0, requests: 20, selected: false, excluded: false },
       ],
     }));
     await mount('/profit?tab=groups&groupIds=7');
@@ -172,9 +172,9 @@ describe('profit workspace with a shared downstream platform', () => {
 
   it('asks for a scope when the platform total would include other sellers', async () => {
     mocks.overview.mockResolvedValue(overview({
-      downstream: { amount: null, requests: null, excluded: 0, excludedByUser: 0, configured: true, source: 'live' },
+      downstream: { amount: null, requests: null, excluded: 0, excludedByUser: 0, excludedByGroup: 0, configured: true, source: 'live' },
       notices: [{ code: 'downstream-scope-required', level: 'warning' }],
-      filters: { groupIds: [], exclusions: [] },
+      filters: { groupIds: [], exclusions: [], excludedGroupIds: [] },
     }));
     await mount('/profit');
     expect(bodyText()).toContain('尚未选择归属分组');
@@ -222,6 +222,27 @@ describe('profit workspace with a shared downstream platform', () => {
       groupIds: [7],
       exclusions: [{ groupId: 7, userId: 5 }],
     });
+  });
+
+  it.each([false, true])('shows whole-group exclusions without allowing user restoration (mobile=%s)', async (mobile) => {
+    mocks.mobile = mobile;
+    const data = overview();
+    data.downstream = { ...data.downstream, amount: 0, requests: 0, excludedByGroup: 28 };
+    data.groups[0].excluded = true;
+    data.groups[0].revenue = 0;
+    data.users[0] = { ...data.users[0], excluded: true, excludedByGroup: true };
+    data.filters.excludedGroupIds = [7];
+    mocks.overview.mockResolvedValue(data);
+    await mount();
+    expect(bodyText()).toContain('已整组排除');
+    const userToggles = renderer!.root.findAllByType('input')
+      .filter((node) => node.props.type === 'checkbox' && node.props.disabled);
+    expect(userToggles).toHaveLength(1);
+    expect(userToggles[0].props.checked).toBe(false);
+    const subtotal = renderer!.root.findAll((node) => node.type === (mobile ? 'h4' : 'summary'));
+    expect(subtotal.some((node) => textOf(node).includes('$0.00'))).toBe(true);
+    const configLink = renderer!.root.findAllByType('a').find((node) => node.props.href === '/profit/exclusions');
+    expect(configLink).toBeTruthy();
   });
 
   it('shows an error banner when the overview request fails, and can retry', async () => {

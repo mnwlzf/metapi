@@ -66,6 +66,9 @@ export default function ProfitSummary({ data }: { data: ProfitOverview }) {
         {downstream.excludedByUser > 0 && (
           <span>{tr('已排除指定用户')} {money(downstream.excludedByUser)}</span>
         )}
+        {downstream.excludedByGroup > 0 && (
+          <span>{tr('已整组排除')} {money(downstream.excludedByGroup)}</span>
+        )}
         <span>{data.timeZone}</span>
       </footer>
     </section>

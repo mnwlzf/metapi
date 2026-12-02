@@ -10,12 +10,12 @@ import './exclusions.css';
 /**
  * Exclusion config page.
  *
- * The unit of the decision is a group × user pair, and the catalog is the
+ * Decisions cover a whole group or a group × user pair, and the catalog is the
  * platform's own group/user list — not today's usage report. A user who has not
  * spent anything yet must still be excludable, otherwise the first day you can
  * exclude them is the first day they already count as revenue.
  *
- * Saving is immediate: every toggle persists the whole pair list and the stats
+ * Saving is immediate: every toggle persists the exclusion rules and the stats
  * side reads it back on its next request, so there is no draft state to forget.
  */
 
@@ -39,6 +39,7 @@ export default function ExclusionPanel() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [activeGroupId, setActiveGroupId] = useState<number | null>(null);
   const [exclusions, setExclusions] = useState<ProfitExclusion[]>([]);
+  const [excludedGroupIds, setExcludedGroupIds] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -66,14 +67,15 @@ export default function ExclusionPanel() {
   useEffect(() => {
     if (!data || savingRef.current) return;
     setExclusions((current) => (samePairs(current, data.exclusions) ? current : data.exclusions));
+    setExcludedGroupIds(data.excludedGroupIds ?? []);
   }, [data]);
 
   // Open on the group that already carries exclusions, else the first one.
   useEffect(() => {
     if (pickedDefault.current || !data || data.status !== 'ok') return;
-    const known = groups.find((group) => data.exclusions.some((pair) => pair.groupId === group.groupId));
-    const extra = data.exclusions
-      .map((pair) => pair.groupId)
+    const configuredIds = new Set([...(data.excludedGroupIds ?? []), ...data.exclusions.map((pair) => pair.groupId)]);
+    const known = groups.find((group) => configuredIds.has(group.groupId));
+    const extra = [...configuredIds]
       .find((groupId) => !groups.some((group) => group.groupId === groupId));
     const first = known?.groupId ?? extra ?? groups[0]?.groupId ?? null;
     if (first === null) return;
@@ -92,15 +94,16 @@ export default function ExclusionPanel() {
   // stays listed so it can still be inspected and removed instead of lingering
   // invisibly in the settings row.
   const catalogIds = useMemo(() => new Set(groups.map((group) => group.groupId)), [groups]);
-  const extraGroupIds = useMemo(() => [...new Set(exclusions.map((pair) => pair.groupId))]
+  const extraGroupIds = useMemo(() => [...new Set([...excludedGroupIds, ...exclusions.map((pair) => pair.groupId)])]
     .filter((groupId) => !catalogIds.has(groupId))
-    .sort((left, right) => left - right), [exclusions, catalogIds]);
+    .sort((left, right) => left - right), [exclusions, excludedGroupIds, catalogIds]);
 
   const activeGroup: ProfitGroupOption | null = groups.find((group) => group.groupId === activeGroupId)
     ?? (activeGroupId !== null && extraGroupIds.includes(activeGroupId)
       ? { groupId: activeGroupId, name: `#${activeGroupId}`, platform: null, status: null }
       : null);
   const groupPairs = exclusions.filter((pair) => pair.groupId === activeGroupId);
+  const wholeGroupExcluded = activeGroupId !== null && excludedGroupIds.includes(activeGroupId);
   const excludedUserIds = new Set(groupPairs.map((pair) => pair.userId));
   const knownUserIds = new Set(users.map((user) => user.userId));
   // Only meaningful for a complete list: a search or a truncation hides users who
@@ -120,15 +123,21 @@ export default function ExclusionPanel() {
     return [...catalog, ...extra];
   }, [groups, extraGroupIds, groupSearch]);
 
-  async function commit(next: ProfitExclusion[]) {
+  async function commit(next: ProfitExclusion[], nextGroups?: number[]) {
+    if (savingRef.current) return;
     const previous = exclusions;
+    const previousGroups = excludedGroupIds;
     setExclusions(next);
+    if (nextGroups) setExcludedGroupIds(nextGroups);
     setSaving(true);
     savingRef.current = true;
     setError('');
     try {
-      const saved = await api.saveProfitExclusions(next);
+      const saved = nextGroups === undefined
+        ? await api.saveProfitExclusions(next)
+        : await api.saveProfitExclusions(next, nextGroups);
       setExclusions(saved.exclusions);
+      setExcludedGroupIds(saved.excludedGroupIds ?? previousGroups);
       setSavedAt(new Date().toLocaleTimeString('zh-CN', { hour12: false }));
       // The stats pages read the saved scope on mount; drop the cache so they
       // pick up the new definition instead of a stale list.
@@ -136,6 +145,7 @@ export default function ExclusionPanel() {
       void queryClient.invalidateQueries({ queryKey: ['profit-overview'] });
     } catch (caught) {
       setExclusions(previous);
+      setExcludedGroupIds(previousGroups);
       setError(caught instanceof Error ? caught.message : tr('保存失败'));
     } finally {
       savingRef.current = false;
@@ -144,7 +154,7 @@ export default function ExclusionPanel() {
   }
 
   function toggleUser(userId: number) {
-    if (activeGroupId === null) return;
+    if (activeGroupId === null || wholeGroupExcluded) return;
     const exists = excludedUserIds.has(userId);
     void commit(exists
       ? exclusions.filter((pair) => !(pair.groupId === activeGroupId && pair.userId === userId))
@@ -152,7 +162,7 @@ export default function ExclusionPanel() {
   }
 
   function clearGroup() {
-    if (activeGroupId === null) return;
+    if (activeGroupId === null || wholeGroupExcluded) return;
     void commit(exclusions.filter((pair) => pair.groupId !== activeGroupId));
   }
 
@@ -162,7 +172,7 @@ export default function ExclusionPanel() {
    * record yet" quietly becomes "cannot be configured".
    */
   function addManualUser() {
-    if (activeGroupId === null) return;
+    if (activeGroupId === null || wholeGroupExcluded) return;
     const parsed = Number(manualId.trim());
     if (!Number.isSafeInteger(parsed) || parsed <= 0) {
       setManualError(tr('请输入正整数 ID'));
@@ -188,8 +198,8 @@ export default function ExclusionPanel() {
   const header = <header className="excl-header">
     <div className="excl-header-text">
       <p className="excl-eyebrow">PROFIT · EXCLUSIONS</p>
-      <h2 className="excl-title">{tr('用户排除配置')}</h2>
-      <p className="excl-subtitle">{tr('按分组保存排除名单：对所有日期生效，分组有没有消费都能配置。')}</p>
+      <h2 className="excl-title">{tr('收入排除配置')}</h2>
+      <p className="excl-subtitle">{tr('内部免费组可整组排除；混合分组只排除自己的用户，其他用户仍计入收入。规则对所有日期生效，原始记录保留。')}</p>
     </div>
     <div className="excl-header-actions">
       <span className={`excl-save${saving ? ' is-saving' : ''}${error ? ' is-error' : ''}`} role="status">{saveState}</span>
@@ -255,7 +265,9 @@ export default function ExclusionPanel() {
                   : claimed
                     ? <span className="excl-tag is-claimed">{tr('已归属')}</span>
                     : <span className="excl-tag">{tr('未归属')}</span>}
-                {excluded > 0 ? <span className="excl-tag is-excluded">{tr('已排除 {n}').replace('{n}', String(excluded))}</span> : null}
+                {excludedGroupIds.includes(group.groupId)
+                  ? <span className="excl-tag is-excluded">{tr('整组排除')}</span>
+                  : excluded > 0 ? <span className="excl-tag is-excluded">{tr('已排除 {n}').replace('{n}', String(excluded))}</span> : null}
               </span>
             </button>
           </li>;
@@ -264,16 +276,16 @@ export default function ExclusionPanel() {
   </section>;
 
   const userRows = users.map((user: ProfitUserOption) => {
-    const excluded = excludedUserIds.has(user.userId);
+    const excluded = wholeGroupExcluded || excludedUserIds.has(user.userId);
     return <li key={user.userId}>
       <label className={`excl-user${excluded ? ' is-excluded' : ''}`}>
-        <input type="checkbox" checked={excluded} disabled={saving}
+        <input type="checkbox" checked={excluded} disabled={saving || wholeGroupExcluded}
           aria-label={`${user.name} ${tr('不计入')}`} onChange={() => toggleUser(user.userId)} />
         <span className="excl-user-main">
           <span className="excl-user-name">{user.name}</span>
           <span className="excl-user-meta">{user.email || `#${user.userId}`}</span>
         </span>
-        <span className="excl-user-state">{excluded ? tr('不计入') : tr('计入')}</span>
+        <span className="excl-user-state">{wholeGroupExcluded ? tr('整组排除') : excluded ? tr('不计入') : tr('计入')}</span>
       </label>
     </li>;
   });
@@ -289,10 +301,21 @@ export default function ExclusionPanel() {
             : tr('选择一个分组开始配置')}
         </span>
       </div>
-      <button type="button" className="btn btn-ghost btn-outline" disabled={saving || groupPairs.length === 0} onClick={clearGroup}>
+      <button type="button" className="btn btn-ghost btn-outline" disabled={saving || wholeGroupExcluded || groupPairs.length === 0} onClick={clearGroup}>
         {tr('清空本组排除')}
       </button>
     </header>
+
+    {activeGroup && <div className="excl-group-rule">
+      <label>
+        <input type="checkbox" aria-label={tr('整组不计入收入')} checked={wholeGroupExcluded} disabled={saving}
+          onChange={() => void commit(exclusions, wholeGroupExcluded
+            ? excludedGroupIds.filter((id) => id !== activeGroupId)
+            : [...excludedGroupIds, activeGroup.groupId])} />
+        <span><strong>{tr('整组不计入收入')}</strong><small>{tr('适用于仅供自己使用的内部免费组，包含未来新增用户。关闭后恢复原有的组内用户排除名单。')}</small></span>
+      </label>
+      {wholeGroupExcluded && <p>{tr('本组所有消费均已排除，用户名单暂不可修改。原始请求与消费记录仍保留，不改变上游成本。')}</p>}
+    </div>}
 
     {activeGroup && !countedIds.has(activeGroup.groupId)
       ? <p className="excl-hint">{tr('该分组尚未归属。排除会立即保存，但要等它在盈亏分析里被勾选为归属后才影响金额。')}</p>
@@ -309,10 +332,10 @@ export default function ExclusionPanel() {
 
     {activeGroup
       ? <div className="excl-manual">
-        <input className="input" type="number" min={1} inputMode="numeric" value={manualId}
+        <input className="input" type="number" min={1} inputMode="numeric" value={manualId} disabled={saving || wholeGroupExcluded}
           aria-label={tr('用户 ID')} placeholder={tr('用户 ID')}
           onChange={(event) => { setManualId(event.target.value); setManualError(''); }} />
-        <button type="button" className="btn btn-ghost btn-outline" disabled={saving} onClick={addManualUser}>
+        <button type="button" className="btn btn-ghost btn-outline" disabled={saving || wholeGroupExcluded} onClick={addManualUser}>
           {tr('添加')}
         </button>
       </div>
@@ -331,7 +354,7 @@ export default function ExclusionPanel() {
         <ul>
           {orphans.map((pair) => <li key={pair.userId}>
             <code>#{pair.userId}</code>
-            <button type="button" className="btn btn-link" onClick={() => toggleUser(pair.userId)}>{tr('移除')}</button>
+            <button type="button" className="btn btn-link" disabled={saving || wholeGroupExcluded} onClick={() => toggleUser(pair.userId)}>{tr('移除')}</button>
           </li>)}
         </ul>
       </div>
@@ -341,7 +364,7 @@ export default function ExclusionPanel() {
       <span>
         {data.truncated
           ? tr('用户较多，仅列出前 1000 个，请用搜索缩小范围。')
-          : tr('排除按“分组 × 用户”保存，作为全局默认对所有日期生效。')}
+          : tr('整组排除优先于用户排除；规则对今日及历史日期生效，仅调整盈亏核算。')}
       </span>
     </footer>
   </section>;

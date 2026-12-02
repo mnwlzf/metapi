@@ -260,13 +260,19 @@ export default function ProfitPanel() {
         </div>
       )}
 
+      {(data?.filters.excludedGroupIds?.length ?? 0) > 0 && (
+        <Link className="profit-chip" to="/profit/exclusions">
+          {tr('整组排除')} {data!.filters.excludedGroupIds.length} {tr('个分组')}
+        </Link>
+      )}
+
       {(scoped || exclusions.length > 0) && (
         <button
           type="button"
           className="btn btn-ghost profit-toolbar-reset"
           onClick={() => { merge({ groupIds: [], excludePairs: [] }); persistScope({ groupIds: [], exclusions: [] }); }}
         >
-          {tr('全部清除')}
+          {tr('清除归属与用户筛选')}
         </button>
       )}
     </div>
@@ -342,6 +348,7 @@ export default function ProfitPanel() {
               <span className="profit-total-chip">
                 {tr('归属合计')} {money(data.downstream.amount)}
                 {data.downstream.excluded > 0 && ` · ${tr('已排除')} ${money(data.downstream.excluded)}`}
+                {data.downstream.excludedByGroup > 0 && ` · ${tr('已整组排除')} ${money(data.downstream.excludedByGroup)}`}
               </span>
             </div>
             <ProfitGroupTable
@@ -356,7 +363,7 @@ export default function ProfitPanel() {
             <div className="profit-section-header">
               <div>
                 <h3>{tr('下游用户')}</h3>
-                <p>{tr('归属分组内默认全部计入；取消勾选该用户，它在这个分组的消费就不算进下游收入。')}</p>
+                <p>{tr('归属分组内默认全部计入；取消勾选可排除该用户在本组的收入。整组排除的分组需在排除配置中恢复。')}</p>
               </div>
               <span className="profit-total-chip">
                 {tr('合计')} {money(data.downstream.amount)}

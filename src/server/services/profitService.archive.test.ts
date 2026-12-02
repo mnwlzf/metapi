@@ -73,7 +73,7 @@ describe('profit downstream scope and archive', () => {
       { accountId: 11, siteId: 1, siteName: 'site-1', status: 'settled', amount: 10, asOf: `${YESTERDAY}T16:30:00.000Z` },
     ]);
     mocks.fetchDownstreamDay.mockResolvedValue({ ok: true, rows: GRAIN });
-    mocks.scope.mockResolvedValue({ groupIds: [], exclusions: [] });
+    mocks.scope.mockResolvedValue({ groupIds: [], exclusions: [], excludedGroupIds: [] });
   });
 
   it('counts only the claimed groups and reports what it excluded', async () => {
@@ -201,6 +201,66 @@ describe('profit downstream scope and archive', () => {
 
     expect(mocks.fetchDownstreamDay).toHaveBeenCalledTimes(1);
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
+  });
+
+  it.each(['today', 'settled'] as const)('excludes an entire group including future users in %s without double counting pairs', async (mode) => {
+    const rows = [
+      ...GRAIN,
+      { groupId: 7, groupName: 'mine', userId: 99, userName: 'new-user', downstream: 5, requests: 50 },
+    ];
+    mocks.scope.mockResolvedValue({ groupIds: [7, 8], excludedGroupIds: [7], exclusions: [{ groupId: 7, userId: 9 }] });
+    mocks.fetchDownstreamDay.mockResolvedValue({ ok: true, rows });
+    const overview = await getProfitOverview({ mode, day: YESTERDAY, groupIds: [7, 8] });
+    expect(overview.downstream).toMatchObject({ amount: 20, requests: 200, excluded: 0, excludedByGroup: 35, excludedByUser: 0 });
+    expect(overview.groups.find((group) => group.groupId === 7)).toMatchObject({ downstream: 35, revenue: 0, requests: 350, excluded: true });
+    expect(overview.groups.find((group) => group.groupId === 8)?.revenue).toBe(20);
+    expect(overview.users.filter((user) => user.groupId === 7)).toEqual([
+      expect.objectContaining({ userId: 9, excluded: true, excludedByGroup: true }),
+      expect.objectContaining({ userId: 99, excluded: true, excludedByGroup: true }),
+    ]);
+    if (mode === 'settled') {
+      expect(overview.upstream.amount).toBe(10);
+      expect(overview.profit.amount).toBe(10);
+      expect(mocks.writeProfitDay.mock.calls[0][0].rows).toEqual(rows);
+    }
+  });
+
+  it('reinterprets final archives and restores preserved pair rules when a group is included again', async () => {
+    const rows = [...GRAIN, { groupId: 7, groupName: 'mine', userId: 99, userName: 'new-user', downstream: 5, requests: 50 }];
+    mocks.readProfitDay.mockResolvedValue(archive({ rows }));
+    mocks.scope.mockResolvedValue({ groupIds: [7], excludedGroupIds: [7], exclusions: [{ groupId: 7, userId: 9 }] });
+    const excluded = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+    expect(excluded.downstream).toMatchObject({ amount: 0, requests: 0, excludedByGroup: 35, excludedByUser: 0 });
+    expect(excluded.upstream.amount).toBe(10);
+    mocks.scope.mockResolvedValue({ groupIds: [7], excludedGroupIds: [], exclusions: [{ groupId: 7, userId: 9 }] });
+    const restored = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+    expect(restored.downstream).toMatchObject({ amount: 5, requests: 50, excludedByGroup: 0, excludedByUser: 30 });
+    expect(mocks.fetchDownstreamDay).not.toHaveBeenCalled();
+    expect(mocks.settleUsageDay).not.toHaveBeenCalled();
+    expect(mocks.writeProfitDay).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(3);
+  });
+
+  it('counts an excluded group outside the owned scope only as outside-scope spend', async () => {
+    mocks.scope.mockResolvedValue({ groupIds: [8], excludedGroupIds: [7], exclusions: [] });
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [8] });
+    expect(overview.downstream).toMatchObject({ amount: 20, excluded: 30, excludedByGroup: 0, excludedByUser: 0 });
+  });
+
+  it('counts only paying users as revenue in a mixed free group with no upstream cost', async () => {
+    mocks.readProfitDay.mockResolvedValue(archive({
+      rows: [
+        { groupId: 7, groupName: 'free', userId: 9, userName: 'me', downstream: 10, requests: 100 },
+        { groupId: 7, groupName: 'free', userId: 10, userName: 'customer', downstream: 20, requests: 200 },
+      ],
+      upstream: { amount: 0, sites: [{ siteId: 1, siteName: 'site-1', amount: 0, status: 'settled' }] },
+    }));
+    mocks.scope.mockResolvedValue({ groupIds: [7], excludedGroupIds: [], exclusions: [{ groupId: 7, userId: 9 }] });
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+    expect(overview.downstream).toMatchObject({ amount: 20, excludedByUser: 10 });
+    expect(overview.groups[0]).toMatchObject({ downstream: 30, revenue: 20 });
+    expect(overview.upstream.amount).toBe(0);
+    expect(overview.profit.amount).toBe(20);
   });
 
   it('does not write an empty record when the platform is unreachable', async () => {
