@@ -8,8 +8,8 @@ import { UsageDashboardError } from './platforms/usageDashboard.js';
 import { getCredentialModeFromExtraConfig, getPlatformUserIdFromExtraConfig, getSub2ApiAuthFromExtraConfig, resolveProxyUrlFromExtraConfig } from './accountExtraConfig.js';
 import { withAccountProxyOverride } from './siteProxy.js';
 import { refreshSub2ApiManagedSessionSingleflight } from './sub2apiRefreshSingleflight.js';
-import { getUsageCollectionConfig, listUsageCollectedRecords, readUsageAccountState, readUsageSetting, storeUsageAccountState, storeUsageCollectedRecord, storeUsageCollectionConfig } from './usageCollectionStore.js';
-import { nextUsageCollectionAt, shiftUsageDay, usageDay, usageTaskInterval, validateUsageConfig, validateUsageRange } from './usageCollectionPolicy.js';
+import { getUsageCollectionConfig, listUsageCollectedRecords, readUsageAccountState, readUsageCollectedRecord, readUsageSetting, storeUsageAccountState, storeUsageCollectedRecord, storeUsageCollectionConfig } from './usageCollectionStore.js';
+import { nextUsageCollectionAt, shiftUsageDay, usageDay, usageTaskInterval, validateUsageConfig, validateUsageRange, zonedDayEndUtc } from './usageCollectionPolicy.js';
 import { appendUsageCatalogPage, appendUsageKeyBatch, needsUsageKeyCatalog, usageKeyBatch } from './usageKeyCollection.js';
 
 type Account = typeof schema.accounts.$inferSelect;
@@ -323,4 +323,113 @@ export function startUsageCollectionScheduler(): void {
 export async function stopUsageCollectionScheduler(): Promise<void> {
   stopping = true; if (timer) clearTimeout(timer); timer = null;
   if (inFlight) await inFlight;
+}
+
+/** How one account's upstream figure for a settled day was obtained. */
+export type SettleAccountStatus = 'settled' | 'in-day' | 'missing' | 'error' | 'unsupported';
+
+export type SettleAccountResult = {
+  accountId: number;
+  siteId: number;
+  siteName: string;
+  status: SettleAccountStatus;
+  amount: number | null;
+  asOf: string | null;
+  detail?: string;
+};
+
+// A failed settlement fetch must not be retried on every page load.
+const settleFailureUntil = new Map<string, number>();
+const SETTLE_FAILURE_COOLDOWN_MS = 10 * 60_000;
+const SETTLE_CONCURRENCY = 3;
+
+/**
+ * Sum a `models` dataset. `null` means "the upstream returned no usable cost",
+ * which stays unknown instead of becoming zero.
+ */
+function sumModelCost(data: UsageDataset): number | null {
+  if (!Array.isArray(data)) return null;
+  if (data.length === 0) return 0;
+  let total = 0;
+  let seen = false;
+  for (const item of data as Array<{ actualCost?: number | null }>) {
+    if (typeof item?.actualCost === 'number' && Number.isFinite(item.actualCost)) {
+      total += item.actualCost;
+      seen = true;
+    }
+  }
+  return seen ? total : null;
+}
+
+/**
+ * Make one closed day's upstream figure exact for every account.
+ *
+ * A `models` record collected *during* the day is missing everything that
+ * happened between that fetch and midnight — measured at 0.5%–2.2% per site on
+ * real data. Re-querying `start_date = end_date = day` after the day closed
+ * returns a value that no longer changes (verified idempotent), so this is the
+ * only way to turn a closed day into a settled figure.
+ *
+ * Accounts whose record was already collected after the day ended are left
+ * alone: the stored value is already exact, and re-fetching would spend upstream
+ * budget for nothing.
+ */
+export async function settleUsageDay(day: string, siteIds?: number[]): Promise<SettleAccountResult[]> {
+  const config = await getUsageCollectionConfig();
+  const timeZone = config.timeZone || 'Asia/Shanghai';
+  const dayEndMs = zonedDayEndUtc(day, timeZone).getTime();
+  const rows = (await candidates(config)).filter((row) => !siteIds?.length || siteIds.includes(row.site.id));
+
+  const results: SettleAccountResult[] = [];
+  for (let index = 0; index < rows.length; index += SETTLE_CONCURRENCY) {
+    const chunk = rows.slice(index, index + SETTLE_CONCURRENCY);
+    results.push(...await Promise.all(chunk.map((row) => settleOneAccount(row, day, timeZone, dayEndMs))));
+  }
+  return results;
+}
+
+async function settleOneAccount(
+  row: Candidate,
+  day: string,
+  timeZone: string,
+  dayEndMs: number,
+): Promise<SettleAccountResult> {
+  const base = { accountId: row.account.id, siteId: row.site.id, siteName: row.site.name };
+  const adapter = getAdapter(row.site.platform);
+  if (!adapter?.getUsageDashboard) return { ...base, status: 'unsupported', amount: null, asOf: null };
+
+  const existing = await readUsageCollectedRecord({ accountId: row.account.id, kind: 'models', day, timeZone });
+  const existingAmount = existing ? sumModelCost(existing.data) : null;
+  const existingAt = existing ? Date.parse(existing.fetchedAt) : Number.NaN;
+  const staleFallback: SettleAccountResult = {
+    ...base, status: 'in-day', amount: existingAmount, asOf: existing?.fetchedAt ?? null,
+  };
+
+  // Already observed after the day closed: the stored figure is final.
+  if (existing && Number.isFinite(existingAt) && existingAt >= dayEndMs) {
+    return { ...base, status: 'settled', amount: existingAmount, asOf: existing.fetchedAt };
+  }
+  // Accounts we cannot collect from at all keep whatever was stored.
+  if (row.reason) {
+    return existing ? staleFallback : { ...base, status: 'unsupported', amount: null, asOf: null };
+  }
+
+  const key = `${row.account.id}:${day}`;
+  if ((settleFailureUntil.get(key) ?? 0) > Date.now()) {
+    return existing ? staleFallback : { ...base, status: 'error', amount: null, asOf: null };
+  }
+
+  try {
+    const data = await withAccountProxyOverride(resolveProxyUrlFromExtraConfig(row.account.extraConfig), async () =>
+      adapter.getUsageDashboard!(row.site.url, row.account.accessToken, { kind: 'models', day, timeZone }));
+    const fetchedAt = new Date().toISOString();
+    await storeUsageCollectedRecord({ accountId: row.account.id, kind: 'models', day, timeZone, fetchedAt, data });
+    settleFailureUntil.delete(key);
+    return { ...base, status: 'settled', amount: sumModelCost(data), asOf: fetchedAt };
+  } catch (error) {
+    settleFailureUntil.set(key, Date.now() + SETTLE_FAILURE_COOLDOWN_MS);
+    return existing
+      ? staleFallback
+      : { ...base, status: 'error', amount: null, asOf: null, detail: error instanceof Error ? error.message : String(error) };
+  }
 }

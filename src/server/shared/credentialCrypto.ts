@@ -13,7 +13,9 @@ export type CredentialPurpose =
   | 'account.access_token'
   | 'account.api_token'
   | 'account_token.token'
-  | 'downstream.key';
+  | 'downstream.key'
+  /** Read-only DSN for a sub2api site database used by the profit workspace. */
+  | 'site.readonly_dsn';
 
 function secret(): string {
   return (config.accountCredentialSecret || '').trim() || config.authToken || 'change-me-admin-token';

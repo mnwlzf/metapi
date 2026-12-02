@@ -30,6 +30,13 @@ import type {
 import { tr } from './i18n.js';
 import type { UsageCollectionConfig, UsageOverview } from '../server/shared/upstreamUsage.js';
 import type { IntelligenceSettings, IntelligenceTarget, IntelligenceKeyPolicy, IntelligenceLog } from '../server/contracts/intelligenceProbe.js';
+import type {
+  ProfitDbConfigView,
+  ProfitDbTestResult,
+  ProfitDimensions,
+  ProfitMode,
+  ProfitOverview,
+} from '../server/shared/profit.js';
 
 type BufferLike = {
   from(data: ArrayBuffer): { toString(encoding: 'base64'): string };
@@ -673,6 +680,24 @@ export const api = {
   getConsumptionSettings: () => request('/api/consumption/settings') as Promise<UsageCollectionConfig>,
   saveConsumptionSettings: (settings: UsageCollectionConfig) => request('/api/consumption/settings', { method: 'PUT', body: JSON.stringify(settings) }) as Promise<UsageCollectionConfig>,
   syncConsumption: (input: { siteId?: number; start?: string; end?: string; resume?: boolean } = {}) => request('/api/consumption/sync', { method: 'POST', body: JSON.stringify(input) }) as Promise<{ queued: number }>,
+  // Profit workspace: upstream (collected) vs downstream (sub2api read-only DB).
+  getProfitOverview: (input: { mode: ProfitMode; day?: string; siteIds?: number[]; groupIds?: number[]; userIds?: number[] }) => {
+    const params = new URLSearchParams({ mode: input.mode });
+    if (input.day) params.set('day', input.day);
+    if (input.siteIds?.length) params.set('siteIds', input.siteIds.join(','));
+    if (input.groupIds?.length) params.set('groupIds', input.groupIds.join(','));
+    if (input.userIds?.length) params.set('userIds', input.userIds.join(','));
+    return request(`/api/profit/overview?${params.toString()}`) as Promise<ProfitOverview>;
+  },
+  getProfitDimensions: (siteId: number, search = '') => {
+    const params = new URLSearchParams({ siteId: String(siteId) });
+    if (search) params.set('search', search);
+    return request(`/api/profit/dimensions?${params.toString()}`) as Promise<ProfitDimensions & { status: string; detail?: string }>;
+  },
+  getProfitDbConfig: (siteId: number) => request(`/api/profit/db-config?siteId=${siteId}`) as Promise<ProfitDbConfigView>,
+  saveProfitDbConfig: (siteId: number, dsn: string) => request('/api/profit/db-config', { method: 'PUT', body: JSON.stringify({ siteId, dsn }) }) as Promise<ProfitDbConfigView>,
+  clearProfitDbConfig: (siteId: number) => request(`/api/profit/db-config?siteId=${siteId}`, { method: 'DELETE' }) as Promise<ProfitDbConfigView>,
+  testProfitDbConfig: (siteId: number, dsn?: string) => request('/api/profit/db-config/test', { method: 'POST', body: JSON.stringify(dsn ? { siteId, dsn } : { siteId }) }) as Promise<ProfitDbTestResult>,
   // Sites
   getSites: () => request('/api/sites'),
   getSite: (id: number) => request(`/api/sites/${id}`),

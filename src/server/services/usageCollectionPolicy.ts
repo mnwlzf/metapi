@@ -66,6 +66,39 @@ export function shiftUsageDay(day: string, offset: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+function zoneOffsetMs(instantMs: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, hour12: false,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(new Date(instantMs));
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  // `hour` is 24 for midnight in some locales under hour12:false.
+  const hour = value('hour') % 24;
+  const asUtc = Date.UTC(value('year'), value('month') - 1, value('day'), hour, value('minute'), value('second'));
+  return asUtc - instantMs;
+}
+
+/**
+ * The UTC instant at which local day `day` starts in `timeZone`.
+ *
+ * Used to decide whether a collected snapshot was taken before or after the day
+ * it describes ended — the difference between an understated and an exact
+ * figure. Two passes converge across a DST boundary.
+ */
+export function zonedDayStartUtc(day: string, timeZone: string): Date {
+  const [year, month, date] = day.split('-').map(Number);
+  const naive = Date.UTC(year, month - 1, date, 0, 0, 0);
+  let instant = naive - zoneOffsetMs(naive, timeZone);
+  instant = naive - zoneOffsetMs(instant, timeZone);
+  return new Date(instant);
+}
+
+/** Exclusive end of local day `day` in `timeZone`. */
+export function zonedDayEndUtc(day: string, timeZone: string): Date {
+  return zonedDayStartUtc(shiftUsageDay(day, 1), timeZone);
+}
+
 export function validateUsageRange(start: string, end: string, today: string): void {
   const valid = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(`${day}T12:00:00Z`)) && shiftUsageDay(day, 0) === day;
   if (!valid(start) || !valid(end) || start > end || end > today || start < shiftUsageDay(today, -30)) {
