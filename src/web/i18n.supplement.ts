@@ -2331,4 +2331,8 @@ export const zhToEnSupplemental: Record<string, string> = {
   '未选择归属分组': 'No group claimed',
   '选择用户': 'Pick users',
   '更多': 'more',
+  '全选当前结果': 'Select all results',
+  '排序': 'Sort',
+  '选择归属分组': 'Claim groups',
+  '金额从高到低': 'Highest spend first',
 };

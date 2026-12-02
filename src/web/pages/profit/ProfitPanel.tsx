@@ -5,7 +5,7 @@ import ResponsiveFilterPanel from '../../components/ResponsiveFilterPanel.js';
 import { useIsMobile } from '../../components/useIsMobile.js';
 import { tr } from '../../i18n.js';
 import type { ProfitGroupOption, ProfitNotice, ProfitOverview, ProfitUserOption } from '../../../server/shared/profit.js';
-import ScopePicker, { type ScopeOption } from './ScopePicker.js';
+import ScopeDrawer, { type ScopeOption } from './ScopeDrawer.js';
 import ProfitSummary, { ProfitSiteTable } from './ProfitSummary.js';
 import { ProfitGroupTable, ProfitUserTable } from './ProfitBreakdown.js';
 import ProfitConnectionSettings from './ProfitConnectionSettings.js';
@@ -51,7 +51,6 @@ export default function ProfitPanel() {
   const [users, setUsers] = useState<ProfitUserOption[]>([]);
   const [scopeReady, setScopeReady] = useState(false);
   const scopeBootstrapped = useRef(false);
-  const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const tab = parseProfitTab(params.get('tab'));
   const day = params.get('day') || '';
@@ -131,16 +130,9 @@ export default function ProfitPanel() {
     return () => { cancelled = true; };
   }, [tab]);
 
-  // One debounced write per burst of clicks instead of one request per checkbox.
+  // The drawer commits once per confirm, so one write per change is enough.
   const persistScope = useCallback((next: { groupIds: number[]; userIds: number[] }) => {
-    if (persistTimer.current) clearTimeout(persistTimer.current);
-    persistTimer.current = setTimeout(() => {
-      void api.saveProfitScope(next).catch(() => undefined);
-    }, 400);
-  }, []);
-
-  useEffect(() => () => {
-    if (persistTimer.current) clearTimeout(persistTimer.current);
+    void api.saveProfitScope(next).catch(() => undefined);
   }, []);
 
   const setGroupScope = useCallback((next: number[]) => {
@@ -253,13 +245,15 @@ export default function ProfitPanel() {
         <span className="profit-filter-label">{tr('归属分组')}</span>
         <div className="profit-filter-control">
           {chips(groupIds, groupOptions, (id) => setGroupScope(groupIds.filter((item) => item !== id)), tr('分组'))}
-          <ScopePicker
-            label={tr('选择分组')}
+          <ScopeDrawer
+            title={tr('选择归属分组')}
+            triggerLabel={tr('选择分组')}
             options={groupOptions}
             selected={groupIds}
-            onChange={setGroupScope}
+            onConfirm={setGroupScope}
             emptyText={configured ? tr('该平台暂无分组') : tr('未配置下游数据库，暂无分组')}
             searchPlaceholder={tr('搜索分组')}
+            isMobile={isMobile}
             placeholder={configured ? tr('未选择') : tr('未连接')}
           />
         </div>
@@ -269,13 +263,15 @@ export default function ProfitPanel() {
         <span className="profit-filter-label">{tr('用户')}</span>
         <div className="profit-filter-control">
           {chips(userIds, userOptions, (id) => setUserScope(userIds.filter((item) => item !== id)), tr('用户'))}
-          <ScopePicker
-            label={tr('选择用户')}
+          <ScopeDrawer
+            title={tr('选择用户')}
+            triggerLabel={tr('选择用户')}
             options={userOptions}
             selected={userIds}
-            onChange={setUserScope}
+            onConfirm={setUserScope}
             emptyText={configured ? tr('该平台暂无用户') : tr('未配置下游数据库，暂无用户')}
             searchPlaceholder={tr('搜索用户')}
+            isMobile={isMobile}
             placeholder={tr('全部用户')}
           />
         </div>
