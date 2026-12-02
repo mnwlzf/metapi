@@ -2324,4 +2324,10 @@ export const zhToEnSupplemental: Record<string, string> = {
   '数据库': 'Database',
   '只读账号的密码': 'Password of the read-only account',
   '密码已保存，留空表示保持不变': 'Password saved; leave blank to keep it',
+  '全部清除': 'Clear all',
+  '全部用户': 'All users',
+  '已排除': 'excluded',
+  '未连接': 'Not connected',
+  '未选择归属分组': 'No group claimed',
+  '选择用户': 'Pick users',
 };

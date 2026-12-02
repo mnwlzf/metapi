@@ -122,6 +122,8 @@ describe('profit workspace with a shared downstream platform', () => {
 
     // The 'other' group starts unselected; ticking it claims it.
     await act(async () => { boxes[1].props.onChange(); });
+    // Scope writes are debounced so a burst of clicks saves once.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
 
     expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], userIds: [] });
   });

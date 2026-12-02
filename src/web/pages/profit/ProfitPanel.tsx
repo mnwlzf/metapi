@@ -5,12 +5,13 @@ import ResponsiveFilterPanel from '../../components/ResponsiveFilterPanel.js';
 import { useIsMobile } from '../../components/useIsMobile.js';
 import { tr } from '../../i18n.js';
 import type { ProfitGroupOption, ProfitNotice, ProfitOverview, ProfitUserOption } from '../../../server/shared/profit.js';
-import MultiSelect, { type MultiSelectOption } from './MultiSelect.js';
+import ScopePicker, { type ScopeOption } from './ScopePicker.js';
 import ProfitSummary, { ProfitSiteTable } from './ProfitSummary.js';
 import { ProfitGroupTable, ProfitUserTable } from './ProfitBreakdown.js';
 import ProfitConnectionSettings from './ProfitConnectionSettings.js';
 import {
   PROFIT_TABS,
+  count,
   dayInZone,
   joinIds,
   money,
@@ -35,8 +36,9 @@ const TAB_LABELS: Record<ProfitTab, () => string> = {
  * The profit workspace.
  *
  * Upstream is metapi's own sites; downstream is the single shared platform. The
- * group selection is not a filter — it defines which of that platform's groups are
- * ours — so it is persisted and reused on every visit.
+ * claimed groups are not a view filter — they define which of that platform's
+ * groups are ours — so the scope is always visible as chips, editable from one
+ * picker, and persisted.
  */
 export default function ProfitPanel() {
   const isMobile = useIsMobile();
@@ -49,6 +51,7 @@ export default function ProfitPanel() {
   const [users, setUsers] = useState<ProfitUserOption[]>([]);
   const [scopeReady, setScopeReady] = useState(false);
   const scopeBootstrapped = useRef(false);
+  const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const tab = parseProfitTab(params.get('tab'));
   const day = params.get('day') || '';
@@ -111,7 +114,7 @@ export default function ProfitPanel() {
     void load();
   }, [scopeReady, load]);
 
-  // Pickers come from the downstream platform; unconfigured simply yields nothing.
+  // Picker entries come from the downstream platform; unconfigured yields nothing.
   useEffect(() => {
     if (tab === 'connection') return;
     let cancelled = false;
@@ -128,14 +131,27 @@ export default function ProfitPanel() {
     return () => { cancelled = true; };
   }, [tab]);
 
+  // One debounced write per burst of clicks instead of one request per checkbox.
   const persistScope = useCallback((next: { groupIds: number[]; userIds: number[] }) => {
-    void api.saveProfitScope(next).catch(() => undefined);
+    if (persistTimer.current) clearTimeout(persistTimer.current);
+    persistTimer.current = setTimeout(() => {
+      void api.saveProfitScope(next).catch(() => undefined);
+    }, 400);
+  }, []);
+
+  useEffect(() => () => {
+    if (persistTimer.current) clearTimeout(persistTimer.current);
   }, []);
 
   const setGroupScope = useCallback((next: number[]) => {
     merge({ groupIds: next });
     persistScope({ groupIds: next, userIds });
   }, [merge, persistScope, userIds]);
+
+  const setUserScope = useCallback((next: number[]) => {
+    merge({ userIds: next });
+    persistScope({ groupIds, userIds: next });
+  }, [merge, persistScope, groupIds]);
 
   const toggleGroup = useCallback((groupId: number) => {
     if (groupId === 0) return;
@@ -144,47 +160,107 @@ export default function ProfitPanel() {
       : [...groupIds, groupId].sort((left, right) => left - right));
   }, [groupIds, setGroupScope]);
 
-  const setUserScope = useCallback((next: number[]) => {
-    merge({ userIds: next });
-    persistScope({ groupIds, userIds: next });
-  }, [merge, persistScope, groupIds]);
+  // Spend per option, so a group or user can be judged by money instead of by name.
+  const groupOptions: ScopeOption[] = useMemo(() => {
+    const spend = new Map<number, number>();
+    for (const row of data?.groups ?? []) {
+      if (row.groupId !== 0) spend.set(row.groupId, row.downstream);
+    }
+    const known = new Set(groups.map((group) => group.groupId));
+    const fromPlatform = groups.map((group) => ({
+      id: group.groupId,
+      label: group.name,
+      meta: group.platform || undefined,
+      amount: spend.get(group.groupId) ?? null,
+    }));
+    // Groups that have spend today but were deleted from the platform still matter.
+    const spendOnly = [...spend.entries()]
+      .filter(([id]) => !known.has(id))
+      .map(([id, amount]) => ({ id, label: `#${id}`, meta: undefined, amount }));
+    return [...fromPlatform, ...spendOnly];
+  }, [groups, data]);
 
-  const groupOptions: MultiSelectOption[] = useMemo(() => groups.map((group) => ({
-    id: group.groupId,
-    label: group.name,
-    hint: group.platform || undefined,
-  })), [groups]);
+  const userOptions: ScopeOption[] = useMemo(() => {
+    const spend = new Map<number, number>();
+    for (const row of data?.users ?? []) spend.set(row.userId, row.downstream);
+    const known = new Set(users.map((user) => user.userId));
+    const fromPlatform = users.map((user) => ({
+      id: user.userId,
+      label: user.name,
+      meta: user.email || undefined,
+      amount: spend.get(user.userId) ?? null,
+    }));
+    const spendOnly = [...spend.entries()]
+      .filter(([id]) => !known.has(id))
+      .map(([id, amount]) => ({ id, label: `#${id}`, meta: undefined, amount }));
+    return [...fromPlatform, ...spendOnly];
+  }, [users, data]);
 
-  const userOptions: MultiSelectOption[] = useMemo(() => users.map((user) => ({
-    id: user.userId,
-    label: user.name,
-    hint: user.email || undefined,
-  })), [users]);
+  const labelFor = (options: ScopeOption[], id: number) => (
+    options.find((option) => option.id === id)?.label ?? `#${id}`
+  );
 
   const latestSettledDay = data ? shiftDay(dayInZone(data.timeZone), -1) : '';
   const configured = data?.downstream.configured ?? false;
   const scoped = groupIds.length > 0;
 
+  const chips = (
+    scopeIds: number[],
+    options: ScopeOption[],
+    onRemove: (id: number) => void,
+    noun: string,
+  ) => (
+    <>
+      {scopeIds.map((id) => (
+        <button
+          key={id}
+          type="button"
+          className="profit-chip"
+          aria-label={`${tr('移除')}${labelFor(options, id)}`}
+          onClick={() => onRemove(id)}
+        >
+          <span>{labelFor(options, id)}</span>
+          <span aria-hidden="true">×</span>
+          <span className="visually-hidden">{noun}</span>
+        </button>
+      ))}
+    </>
+  );
+
   const filterBar = (
-    <div className="profit-filters">
-      <MultiSelect
-        label={tr('归属分组')}
-        options={groupOptions}
-        selected={groupIds}
-        onChange={setGroupScope}
-        emptyText={configured ? tr('该平台暂无分组') : tr('未配置下游数据库，暂无分组')}
-        searchable
-        searchPlaceholder={tr('搜索分组')}
-      />
-      <MultiSelect
-        label={tr('用户')}
-        options={userOptions}
-        selected={userIds}
-        onChange={setUserScope}
-        emptyText={configured ? tr('该平台暂无用户') : tr('未配置下游数据库，暂无用户')}
-        searchable
-        searchPlaceholder={tr('搜索用户')}
-      />
+    <div className="profit-filter-bar">
+      <div className="profit-filter-field">
+        <span className="profit-filter-label">{tr('归属分组')}</span>
+        <div className="profit-filter-control">
+          {chips(groupIds, groupOptions, (id) => setGroupScope(groupIds.filter((item) => item !== id)), tr('分组'))}
+          <ScopePicker
+            label={tr('选择分组')}
+            options={groupOptions}
+            selected={groupIds}
+            onChange={setGroupScope}
+            emptyText={configured ? tr('该平台暂无分组') : tr('未配置下游数据库，暂无分组')}
+            searchPlaceholder={tr('搜索分组')}
+            placeholder={configured ? tr('未选择') : tr('未连接')}
+          />
+        </div>
+      </div>
+
+      <div className="profit-filter-field">
+        <span className="profit-filter-label">{tr('用户')}</span>
+        <div className="profit-filter-control">
+          {chips(userIds, userOptions, (id) => setUserScope(userIds.filter((item) => item !== id)), tr('用户'))}
+          <ScopePicker
+            label={tr('选择用户')}
+            options={userOptions}
+            selected={userIds}
+            onChange={setUserScope}
+            emptyText={configured ? tr('该平台暂无用户') : tr('未配置下游数据库，暂无用户')}
+            searchPlaceholder={tr('搜索用户')}
+            placeholder={tr('全部用户')}
+          />
+        </div>
+      </div>
+
       {tab === 'settled' && (
         <label className="profit-day-field">
           <span>{tr('结算日期')}</span>
@@ -196,13 +272,14 @@ export default function ProfitPanel() {
           />
         </label>
       )}
+
       {(scoped || userIds.length > 0) && (
         <button
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost profit-filter-reset"
           onClick={() => { merge({ groupIds: [], userIds: [] }); persistScope({ groupIds: [], userIds: [] }); }}
         >
-          {tr('清除筛选')}
+          {tr('全部清除')}
         </button>
       )}
     </div>
@@ -247,6 +324,7 @@ export default function ProfitPanel() {
             onMobileOpen={() => setFiltersOpen(true)}
             onMobileClose={() => setFiltersOpen(false)}
             mobileTitle={tr('盈亏筛选')}
+            mobileTriggerLabel={scoped ? `${tr('归属')} ${groupIds.length}` : tr('筛选')}
             mobileContent={filterBar}
           />
         ) : filterBar
@@ -290,7 +368,10 @@ export default function ProfitPanel() {
                   <h3>{tr('分组明细与归属')}</h3>
                   <p>{tr('勾选属于你的分组；未勾选的分组来自其它来源，会被排除在毛利之外。')}</p>
                 </div>
-                <span className="profit-total-chip">{tr('归属合计')} {money(data.downstream.amount)}</span>
+                <span className="profit-total-chip">
+                  {tr('归属合计')} {money(data.downstream.amount)}
+                  {data.downstream.excluded > 0 && ` · ${tr('已排除')} ${money(data.downstream.excluded)}`}
+                </span>
               </div>
               <ProfitGroupTable
                 groups={data.groups}
@@ -308,7 +389,10 @@ export default function ProfitPanel() {
                   <h3>{tr('用户明细')}</h3>
                   <p>{tr('只统计归属分组内的用户消费，可再按用户筛选。')}</p>
                 </div>
-                <span className="profit-total-chip">{tr('合计')} {money(data.downstream.amount)}</span>
+                <span className="profit-total-chip">
+                  {tr('合计')} {money(data.downstream.amount)}
+                  {data.downstream.requests !== null && ` · ${count(data.downstream.requests)} ${tr('次请求')}`}
+                </span>
               </div>
               <ProfitUserTable users={data.users} total={data.downstream.amount} isMobile={isMobile} />
             </section>
@@ -317,7 +401,7 @@ export default function ProfitPanel() {
           <footer className="profit-footer">
             <span>
               {tr('下游连接')} {configured ? tr('已配置') : tr('未配置')}
-              {scoped ? ` · ${groupIds.length} ${tr('个归属分组')}` : ''}
+              {scoped ? ` · ${groupIds.length} ${tr('个归属分组')}` : ` · ${tr('未选择归属分组')}`}
             </span>
             <span>{tr('今日为监控口径，历史结算为日终重拉后的准确值。')}</span>
           </footer>
