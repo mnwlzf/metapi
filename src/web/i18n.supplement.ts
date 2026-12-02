@@ -2294,4 +2294,7 @@ export const zhToEnSupplemental: Record<string, string> = {
   '默认分组': 'Default group',
   '默认检测模型': 'Default probe model',
   '默认间隔（小时）': 'Default interval (hours)',
+  // Profit archive (sub2api deletes its usage logs on its own schedule).
+  '已归档': 'Archived',
+  '部分日期已使用本地归档数据（上游站点可能已清理日志），明细仍可查看。': 'Some days come from this installation\'s archive because the upstream site may have deleted its logs; the breakdown is still available.',
 };

@@ -321,6 +321,7 @@ function noticeText(code: ProfitNotice['code']): string {
     case 'upstream-partial-coverage': return tr('部分站点的上游数据在日终前采集，金额可能偏低。');
     case 'upstream-unsupported-platform': return tr('部分站点不支持消费采集，未计入上游金额。');
     case 'downstream-unattributed': return tr('存在未归属分组的消费，已计入合计但不出现在分组明细中。');
+    case 'profit-archived': return tr('部分日期已使用本地归档数据（上游站点可能已清理日志），明细仍可查看。');
     default: return tr('没有可统计的站点。');
   }
 }

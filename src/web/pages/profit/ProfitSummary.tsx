@@ -107,7 +107,9 @@ export function ProfitSiteTable({ data }: { data: ProfitOverview }) {
                 </td>
                 <td>
                   <span className={`profit-badge is-${statusTone(downstream?.status ?? 'missing')}`}>
-                    {downstreamStatusLabel(downstream?.status ?? 'unconfigured')}
+                    {downstream?.status === 'ok' && downstream.source === 'archive'
+                      ? tr('已归档')
+                      : downstreamStatusLabel(downstream?.status ?? 'unconfigured')}
                   </span>
                 </td>
               </tr>

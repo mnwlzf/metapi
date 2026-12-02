@@ -51,6 +51,12 @@ export type ProfitDownstreamSite = {
   amount: number | null;
   requests: number | null;
   status: ProfitDownstreamStatus;
+  /**
+   * `archive` means the figure came from this installation's own record of the
+   * day, not from a live query. That is what keeps history readable after the
+   * sub2api side deletes its usage logs.
+   */
+  source?: 'live' | 'archive';
   detail?: string;
 };
 
@@ -76,6 +82,7 @@ export type ProfitNoticeCode =
   | 'upstream-partial-coverage'
   | 'upstream-unsupported-platform'
   | 'downstream-unattributed'
+  | 'profit-archived'
   | 'no-sites';
 
 export type ProfitNotice = {
