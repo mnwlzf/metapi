@@ -43,20 +43,24 @@ export function ProfitGroupTable({ groups, total, isMobile, onToggleGroup }: Com
   }
   return (
     <div className="profit-table-wrap">
-      <table className="data-table">
+      <table className="data-table profit-table">
         <thead>
           <tr>
-            <th>{tr('归属')}</th>
+            <th className="profit-col-tight">{tr('归属')}</th>
             <th>{tr('分组')}</th>
-            <th>{tr('下游消费')}</th>
-            <th>{tr('请求数')}</th>
-            <th>{tr('占比')}</th>
+            <th className="profit-amount">{tr('下游消费')}</th>
+            <th className="profit-amount">{tr('请求数')}</th>
+            <th className="profit-col-share">{tr('占比')}</th>
           </tr>
         </thead>
         <tbody>
           {groups.map((row) => (
-            <tr key={row.groupId} className={row.selected ? 'is-selected' : undefined}>
-              <td>
+            <tr
+              key={row.groupId}
+              className={row.selected ? 'is-selected' : undefined}
+              onClick={() => { if (row.groupId !== 0) onToggleGroup(row.groupId); }}
+            >
+              <td className="profit-col-tight">
                 {row.groupId === 0
                   ? <span className="profit-badge is-muted">{tr('不可归属')}</span>
                   : (
@@ -65,17 +69,18 @@ export function ProfitGroupTable({ groups, total, isMobile, onToggleGroup }: Com
                       checked={row.selected}
                       aria-label={`${row.groupName} ${tr('归属')}`}
                       onChange={() => onToggleGroup(row.groupId)}
+                      onClick={(event) => event.stopPropagation()}
                     />
                   )}
               </td>
               <td>{row.groupId === 0 ? tr('未归属分组') : row.groupName}</td>
               <td className="profit-amount">{money(row.downstream)}</td>
-              <td>{count(row.requests)}</td>
-              <td>
+              <td className="profit-amount profit-muted">{count(row.requests)}</td>
+              <td className="profit-col-share">
                 <div className="profit-share">
                   <span style={{ width: `${total && total > 0 ? Math.min(100, (row.downstream / total) * 100) : 0}%` }} />
                 </div>
-                {share(row.downstream, total)}
+                <small>{share(row.downstream, total)}</small>
               </td>
             </tr>
           ))}
@@ -86,81 +91,114 @@ export function ProfitGroupTable({ groups, total, isMobile, onToggleGroup }: Com
 }
 
 /**
- * Per group × user rows: exclusion is decided for a pair, so the same account can
- * be excluded in one group and still count in another.
+ * Users grouped under their group.
+ *
+ * A flat table repeats the group name on every row and hides which group a
+ * decision affects. Grouping makes the unit of the decision explicit — exclusions
+ * are per group × user — and shows each group's subtotal.
  */
-export function ProfitUserTable({ users, total, isMobile, onToggleUser }: Common & {
+export function ProfitUsersByGroup({ users, total, isMobile, onToggleUser }: Common & {
   users: ProfitUserRow[];
   onToggleUser: (groupId: number, userId: number) => void;
 }) {
   if (users.length === 0) {
     return <div className="profit-empty">{tr('所选范围内没有用户消费记录。')}</div>;
   }
+
+  const byGroup = new Map<number, { name: string; rows: ProfitUserRow[]; excluded: number }>();
+  for (const row of users) {
+    const entry = byGroup.get(row.groupId) ?? { name: row.groupName || `#${row.groupId}`, rows: [], excluded: 0 };
+    entry.rows.push(row);
+    if (row.excluded) entry.excluded += 1;
+    byGroup.set(row.groupId, entry);
+  }
+  const sections = [...byGroup.entries()].sort((left, right) => (
+    right[1].rows.reduce((sum, row) => sum + row.downstream, 0)
+    - left[1].rows.reduce((sum, row) => sum + row.downstream, 0)
+  ));
+
   if (isMobile) {
     return (
       <div className="profit-card-list">
-        {users.map((row) => (
-          <MobileCard
-            key={`${row.groupId}:${row.userId}`}
-            title={row.userName}
-            subtitle={row.groupName || `#${row.groupId}`}
-            headerActions={(
-              <label className="profit-scope-toggle">
-                <input
-                  type="checkbox"
-                  checked={!row.excluded}
-                  onChange={() => onToggleUser(row.groupId, row.userId)}
-                />
-                <span>{tr('计入')}</span>
-              </label>
-            )}
-          >
-            <MobileField label={tr('下游消费')} value={money(row.downstream)} />
-            <MobileField label={tr('请求数')} value={count(row.requests)} />
-            <MobileField label={tr('占比')} value={share(row.downstream, total)} />
-          </MobileCard>
+        {sections.map(([groupId, entry]) => (
+          <div key={groupId} className="profit-user-group">
+            <h4>
+              {entry.name}
+              <span>{money(entry.rows.reduce((sum, row) => sum + row.downstream, 0))}</span>
+            </h4>
+            {entry.rows.map((row) => (
+              <MobileCard
+                key={`${row.groupId}:${row.userId}`}
+                title={row.userName}
+                headerActions={(
+                  <label className="profit-scope-toggle">
+                    <input
+                      type="checkbox"
+                      checked={!row.excluded}
+                      onChange={() => onToggleUser(row.groupId, row.userId)}
+                    />
+                    <span>{tr('计入')}</span>
+                  </label>
+                )}
+              >
+                <MobileField label={tr('下游消费')} value={money(row.downstream)} />
+                <MobileField label={tr('请求数')} value={count(row.requests)} />
+              </MobileCard>
+            ))}
+          </div>
         ))}
       </div>
     );
   }
+
   return (
-    <div className="profit-table-wrap">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>{tr('计入')}</th>
-            <th>{tr('分组')}</th>
-            <th>{tr('用户')}</th>
-            <th>{tr('下游消费')}</th>
-            <th>{tr('请求数')}</th>
-            <th>{tr('占比')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((row) => (
-            <tr key={`${row.groupId}:${row.userId}`} className={row.excluded ? 'is-excluded' : undefined}>
-              <td>
-                <input
-                  type="checkbox"
-                  checked={!row.excluded}
-                  aria-label={`${row.groupName} ${row.userName} ${tr('计入')}`}
-                  onChange={() => onToggleUser(row.groupId, row.userId)}
-                />
-              </td>
-              <td>{row.groupName || `#${row.groupId}`}</td>
-              <td>{row.userName}</td>
-              <td className="profit-amount">{money(row.downstream)}</td>
-              <td>{count(row.requests)}</td>
-              <td>
-                <div className="profit-share">
-                  <span style={{ width: `${total && total > 0 ? Math.min(100, (row.downstream / total) * 100) : 0}%` }} />
-                </div>
-                {share(row.downstream, total)}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="profit-user-groups">
+      {sections.map(([groupId, entry]) => {
+        const subtotal = entry.rows.reduce((sum, row) => sum + row.downstream, 0);
+        const counted = entry.rows.filter((row) => !row.excluded);
+        return (
+          <details key={groupId} className="profit-user-section" open={sections.length <= 3}>
+            <summary>
+              <span className="profit-user-section-name">{entry.name}</span>
+              <span className="profit-user-section-meta">
+                {counted.length} / {entry.rows.length} {tr('个用户计入')}
+                {entry.excluded > 0 && ` · ${entry.excluded} ${tr('个已排除')}`}
+              </span>
+              <span className="profit-amount">{money(subtotal)}</span>
+              <span className="profit-muted">{share(subtotal, total)}</span>
+            </summary>
+            <div className="profit-table-wrap">
+              <table className="data-table profit-table">
+                <thead>
+                  <tr>
+                    <th className="profit-col-tight">{tr('计入')}</th>
+                    <th>{tr('用户')}</th>
+                    <th className="profit-amount">{tr('下游消费')}</th>
+                    <th className="profit-amount">{tr('请求数')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entry.rows.map((row) => (
+                    <tr key={`${row.groupId}:${row.userId}`} className={row.excluded ? 'is-excluded' : undefined}>
+                      <td className="profit-col-tight">
+                        <input
+                          type="checkbox"
+                          checked={!row.excluded}
+                          aria-label={`${entry.name} ${row.userName} ${tr('计入')}`}
+                          onChange={() => onToggleUser(row.groupId, row.userId)}
+                        />
+                      </td>
+                      <td>{row.userName}</td>
+                      <td className="profit-amount">{money(row.downstream)}</td>
+                      <td className="profit-amount profit-muted">{count(row.requests)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        );
+      })}
     </div>
   );
 }

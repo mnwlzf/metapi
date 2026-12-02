@@ -2,51 +2,58 @@ import { tr } from '../../i18n.js';
 import type { ProfitOverview } from '../../../server/shared/profit.js';
 import { count, money, percent, profitTone, statusTone, when } from './profitModel.js';
 
-function Metric({ label, value, detail, tone = 'muted' }: { label: string; value: string; detail: string; tone?: string }) {
-  return (
-    <div className={`card profit-metric is-${tone}`}>
-      <span>{label}</span>
-      <strong>{value}</strong>
-      <small>{detail}</small>
-    </div>
-  );
-}
-
+/**
+ * The headline block.
+ *
+ * One number matters — the margin — so it gets the space. Downstream and upstream
+ * sit beside it as the two inputs, and everything that was left out of them is
+ * spelled out underneath rather than hidden in a notice.
+ */
 export default function ProfitSummary({ data }: { data: ProfitOverview }) {
   const { upstream, downstream, profit } = data;
   const coverage = upstream.coverage;
+  const tone = profitTone(profit.amount);
   const rangeDiffers = profit.low !== null && profit.high !== null && Math.abs(profit.high - profit.low) > 1e-9;
+  const settled = data.mode === 'settled';
 
   return (
-    <>
-      <div className="profit-metric-grid">
-        <Metric
-          label={tr('下游消费')}
-          value={money(downstream.amount)}
-          detail={downstream.amount === null ? tr('未选择归属分组或未连接下游') : `${count(downstream.requests)} ${tr('次请求')}`}
-        />
-        <Metric
-          label={tr('上游消耗')}
-          value={money(upstream.amount)}
-          detail={coverage.total === 0 ? tr('没有可统计的站点') : `${coverage.settled} / ${coverage.total} ${tr('个站点已结算')}`}
-        />
-        <Metric
-          label={tr('毛利')}
-          value={money(profit.amount)}
-          detail={data.mode === 'settled' ? tr('结算口径') : tr('监控口径')}
-          tone={profitTone(profit.amount)}
-        />
-        <Metric label={tr('毛利率')} value={percent(profit.margin)} detail={tr('毛利 ÷ 下游消费')} />
+    <section className={`profit-hero is-${tone}`} aria-label={tr('盈亏总览')}>
+      <div className="profit-hero-main">
+        <span className="profit-hero-label">{tr('毛利')}</span>
+        <strong className="profit-hero-value">{money(profit.amount)}</strong>
+        <div className="profit-hero-meta">
+          <span className={`profit-hero-pill is-${tone}`}>{percent(profit.margin)}</span>
+          <span>{settled ? tr('结算口径') : tr('监控口径')}</span>
+          {rangeDiffers && (
+            <span className="profit-hero-range">
+              {tr('区间')} {money(profit.low)} ～ {money(profit.high)}
+            </span>
+          )}
+        </div>
       </div>
 
-      {rangeDiffers && (
-        <div className="profit-range-line">
-          {tr('今日上游仍在增长，毛利区间')} <strong>{money(profit.low)}</strong> ～ <strong>{money(profit.high)}</strong>
-          <span>{tr('下界按当前速率补齐，上界为未补齐值')}</span>
+      <dl className="profit-hero-inputs">
+        <div>
+          <dt>{tr('下游消费')}</dt>
+          <dd>{money(downstream.amount)}</dd>
+          <small>
+            {downstream.amount === null
+              ? tr('未选择归属分组或未连接下游')
+              : `${count(downstream.requests)} ${tr('次请求')}`}
+          </small>
         </div>
-      )}
+        <div>
+          <dt>{tr('上游消耗')}</dt>
+          <dd>{money(upstream.amount)}</dd>
+          <small>
+            {coverage.total === 0
+              ? tr('没有可统计的站点')
+              : `${coverage.settled} / ${coverage.total} ${tr('个站点已结算')}`}
+          </small>
+        </div>
+      </dl>
 
-      <div className="profit-asof-line">
+      <footer className="profit-hero-foot">
         <span>
           {tr('上游数据截至')} {upstream.oldestAsOf ? when(upstream.oldestAsOf) : '—'}
           {upstream.newestAsOf && upstream.newestAsOf !== upstream.oldestAsOf
@@ -59,9 +66,9 @@ export default function ProfitSummary({ data }: { data: ProfitOverview }) {
         {downstream.excludedByUser > 0 && (
           <span>{tr('已排除指定用户')} {money(downstream.excludedByUser)}</span>
         )}
-        <span>{tr('统计时区')} {data.timeZone}</span>
-      </div>
-    </>
+        <span>{data.timeZone}</span>
+      </footer>
+    </section>
   );
 }
 
@@ -78,7 +85,7 @@ export function ProfitSiteTable({ data }: { data: ProfitOverview }) {
         <thead>
           <tr>
             <th>{tr('站点')}</th>
-            <th>{tr('上游消耗')}</th>
+            <th className="profit-amount">{tr('上游消耗')}</th>
             <th>{tr('上游状态')}</th>
             <th>{tr('数据截至')}</th>
           </tr>
@@ -91,7 +98,7 @@ export function ProfitSiteTable({ data }: { data: ProfitOverview }) {
               <td>
                 <span className={`profit-badge is-${statusTone(row.status)}`}>{statusLabel(row.status)}</span>
               </td>
-              <td>{row.asOf ? when(row.asOf) : '—'}</td>
+              <td className="profit-muted">{row.asOf ? when(row.asOf) : '—'}</td>
             </tr>
           ))}
         </tbody>

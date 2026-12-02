@@ -2425,4 +2425,17 @@ export const zhToEnSupplemental: Record<string, string> = {
   '撤销': 'Revert',
   '读取失败：': 'Failed to load: ',
   '作品在隔离沙箱内渲染，无法联网或访问本系统数据。': 'The artifact renders in an isolated sandbox with no network access or access to this system’s data.',
+  // Profit overview layout.
+  '盈亏总览': 'Profit overview',
+  '盈亏': 'Profit',
+  '今日': 'Today',
+  '昨日': 'Yesterday',
+  '统计日期': 'Reporting date',
+  '区间': 'range',
+  '下游分组与归属': 'Downstream groups and ownership',
+  '下游用户': 'Downstream users',
+  '个用户计入': 'users counted',
+  '个已排除': 'excluded',
+  '归属分组内默认全部计入；取消勾选该用户，它在这个分组的消费就不算进下游收入。': 'Everyone in the claimed groups counts by default; untick a user to drop their spend in that group from downstream revenue.',
+  '今日为监控口径，历史日期为日终重拉后的准确值。': 'Today is a monitoring figure; past dates are exact after the end-of-day refetch.',
 };

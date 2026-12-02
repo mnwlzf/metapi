@@ -75,11 +75,13 @@ function button(label: string) {
   return renderer!.root.findAllByType('button').find((node) => textOf(node) === label);
 }
 
-/** Claim checkboxes live in the breakdown table and carry an aria-label; the
- * filter dropdown renders its own, unlabelled ones. */
+/** Claim checkboxes live in the group table and end with the 归属 label; the
+ * per-user exclusion boxes in the users table use 计入 instead. */
 function scopeCheckboxes(): ReactTestInstance[] {
   return renderer!.root.findAllByType('input')
-    .filter((node) => node.props.type === 'checkbox' && typeof node.props['aria-label'] === 'string');
+    .filter((node) => node.props.type === 'checkbox'
+      && typeof node.props['aria-label'] === 'string'
+      && node.props['aria-label'].endsWith('归属'));
 }
 
 beforeEach(() => {
@@ -108,11 +110,15 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(text).toContain('workbuddy');
   });
 
-  it('keeps the five functional areas as separate tabs', async () => {
+  it('collapses five tabs into two views so the money lives on one screen', async () => {
     await mount();
-    for (const label of ['今日盈亏', '历史结算', '分组明细', '用户明细', '数据连接']) {
-      expect(button(label), label).toBeTruthy();
-    }
+    const views = renderer!.root.findAll((node) => node.props?.role === 'tab');
+    expect(views.map((node) => textOf(node))).toEqual(['盈亏', '数据连接']);
+    // Everything about the day is on the single overview screen.
+    const text = bodyText();
+    expect(text).toContain('下游分组与归属');
+    expect(text).toContain('下游用户');
+    expect(text).toContain('上游站点明细');
   });
 
   it('lets a group be claimed from the breakdown and persists the scope', async () => {
@@ -212,9 +218,11 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(button('重试')).toBeTruthy();
   });
 
-  it('switches the settled tab to the settlement date picker', async () => {
-    await mount('/profit?tab=settled&day=2026-12-01&groupIds=7');
-    expect(bodyText()).toContain('结算日期');
+  it('offers a date control that switches the whole page to a settled day', async () => {
+    await mount('/profit?day=2026-12-01&groupIds=7');
+    const dateInput = renderer!.root.findAllByType('input')
+      .find((node) => node.props['aria-label'] === '结算日期');
+    expect(dateInput).toBeTruthy();
     expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({ mode: 'settled', day: '2026-12-01' }));
   });
 });
