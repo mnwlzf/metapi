@@ -769,3 +769,14 @@
     flex-wrap: wrap;
   }
 }
+
+.profit-table-wrap tr.is-excluded td {
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+  text-decoration-color: rgba(0, 0, 0, 0.25);
+}
+
+.profit-table-wrap tr.is-excluded td:first-child {
+  text-decoration: none;
+}
+

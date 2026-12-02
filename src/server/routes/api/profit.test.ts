@@ -51,7 +51,7 @@ const UNCONFIGURED: ProfitOverview = {
   groups: [],
   users: [],
   notices: [{ code: 'downstream-db-unconfigured', level: 'info' }],
-  filters: { groupIds: [], userIds: [] },
+  filters: { groupIds: [], excludeUserIds: [] },
 };
 
 describe('profit API adapters', () => {
@@ -80,12 +80,12 @@ describe('profit API adapters', () => {
   it('parses the scope and day filters and passes them through once', async () => {
     const instance = await app();
     mocks.overview.mockResolvedValue(UNCONFIGURED);
-    await instance.inject('/api/profit/overview?mode=settled&day=2026-12-01&groupIds=3,4&userIds=5,5');
+    await instance.inject('/api/profit/overview?mode=settled&day=2026-12-01&groupIds=3,4&excludeUserIds=5,5');
     expect(mocks.overview).toHaveBeenCalledWith({
       mode: 'settled',
       day: '2026-12-01',
       groupIds: [3, 4],
-      userIds: [5],
+      excludeUserIds: [5],
     });
   });
 
@@ -172,16 +172,16 @@ describe('profit API adapters', () => {
 
   it('reads and writes the declared group scope', async () => {
     const instance = await app();
-    mocks.readScope.mockResolvedValue({ groupIds: [7], userIds: [] });
-    expect((await instance.inject('/api/profit/scope')).json()).toEqual({ groupIds: [7], userIds: [] });
+    mocks.readScope.mockResolvedValue({ groupIds: [7], excludeUserIds: [] });
+    expect((await instance.inject('/api/profit/scope')).json()).toEqual({ groupIds: [7], excludeUserIds: [] });
 
-    mocks.saveScope.mockResolvedValue({ groupIds: [7, 9], userIds: [3] });
+    mocks.saveScope.mockResolvedValue({ groupIds: [7, 9], excludeUserIds: [3] });
     const response = await instance.inject({
       method: 'PUT',
       url: '/api/profit/scope',
-      payload: { groupIds: [7, 9], userIds: [3] },
+      payload: { groupIds: [7, 9], excludeUserIds: [3] },
     });
     expect(response.statusCode).toBe(200);
-    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], userIds: [3] });
+    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], excludeUserIds: [3] });
   });
 });

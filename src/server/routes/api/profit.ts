@@ -47,7 +47,7 @@ export async function profitRoutes(app: FastifyInstance) {
         mode,
         day: typeof query.day === 'string' ? query.day : undefined,
         groupIds: parseIds(query.groupIds),
-        userIds: parseIds(query.userIds),
+        excludeUserIds: parseIds(query.excludeUserIds),
       });
     } catch (error) {
       return reply.code(500).send({ message: error instanceof Error ? error.message : 'profit-overview-failed' });

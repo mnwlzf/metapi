@@ -32,7 +32,6 @@ export type DownstreamUsageResult =
 export type DownstreamQueryInput = {
   day: string;
   timeZone: string;
-  userIds: number[];
 };
 
 type RawRow = {
@@ -51,19 +50,14 @@ const DAY_BOUNDS_CTE = `
   )`;
 
 /**
- * Every group × user row for the day, unfiltered by group.
+ * Every group × user row for the day, unfiltered.
  *
- * The group scope is applied by the caller: the archive stores the full grain, so
- * a scope chosen tomorrow can still be restored for a day whose logs are gone.
+ * Neither the group scope nor the user exclusion is applied here: the archive
+ * stores the full grain, so a scope or an exclusion chosen tomorrow can still be
+ * applied to a day whose logs are gone. Both are decisions about interpretation,
+ * not about what to fetch.
  */
 export async function fetchDownstreamDay(input: DownstreamQueryInput): Promise<DownstreamUsageResult> {
-  const params: unknown[] = [input.day, input.timeZone];
-  const conditions: string[] = ['ul.created_at >= b.s', 'ul.created_at < b.e'];
-  if (input.userIds.length > 0) {
-    params.push(input.userIds);
-    conditions.push(`ul.user_id = ANY($${params.length}::bigint[])`);
-  }
-
   const text = `${DAY_BOUNDS_CTE}
     SELECT ul.group_id,
            g.name AS group_name,
@@ -75,10 +69,10 @@ export async function fetchDownstreamDay(input: DownstreamQueryInput): Promise<D
     CROSS JOIN b
     LEFT JOIN groups g ON g.id = ul.group_id
     LEFT JOIN users u ON u.id = ul.user_id
-    WHERE ${conditions.join(' AND ')}
+    WHERE ul.created_at >= b.s AND ul.created_at < b.e
     GROUP BY ul.group_id, g.name, ul.user_id, u.username, u.email`;
 
-  const result = await queryDownstreamDb<RawRow>(text, params);
+  const result = await queryDownstreamDb<RawRow>(text, [input.day, input.timeZone]);
   if (!result.ok) return result;
 
   return {

@@ -682,11 +682,11 @@ export const api = {
   saveConsumptionSettings: (settings: UsageCollectionConfig) => request('/api/consumption/settings', { method: 'PUT', body: JSON.stringify(settings) }) as Promise<UsageCollectionConfig>,
   syncConsumption: (input: { siteId?: number; start?: string; end?: string; resume?: boolean } = {}) => request('/api/consumption/sync', { method: 'POST', body: JSON.stringify(input) }) as Promise<{ queued: number }>,
   // Profit workspace: upstream (metapi sites) vs downstream (one shared platform).
-  getProfitOverview: (input: { mode: ProfitMode; day?: string; groupIds?: number[]; userIds?: number[] }) => {
+  getProfitOverview: (input: { mode: ProfitMode; day?: string; groupIds?: number[]; excludeUserIds?: number[] }) => {
     const params = new URLSearchParams({ mode: input.mode });
     if (input.day) params.set('day', input.day);
     if (input.groupIds?.length) params.set('groupIds', input.groupIds.join(','));
-    if (input.userIds?.length) params.set('userIds', input.userIds.join(','));
+    if (input.excludeUserIds?.length) params.set('excludeUserIds', input.excludeUserIds.join(','));
     return request(`/api/profit/overview?${params.toString()}`) as Promise<ProfitOverview>;
   },
   getProfitDimensions: (search = '') => {
@@ -695,8 +695,8 @@ export const api = {
     const suffix = params.toString();
     return request(`/api/profit/dimensions${suffix ? `?${suffix}` : ''}`) as Promise<ProfitDimensions & { status: string; detail?: string }>;
   },
-  getProfitScope: () => request('/api/profit/scope') as Promise<{ groupIds: number[]; userIds: number[] }>,
-  saveProfitScope: (scope: { groupIds: number[]; userIds: number[] }) => request('/api/profit/scope', { method: 'PUT', body: JSON.stringify(scope) }) as Promise<{ groupIds: number[]; userIds: number[] }>,
+  getProfitScope: () => request('/api/profit/scope') as Promise<{ groupIds: number[]; excludeUserIds: number[] }>,
+  saveProfitScope: (scope: { groupIds: number[]; excludeUserIds: number[] }) => request('/api/profit/scope', { method: 'PUT', body: JSON.stringify(scope) }) as Promise<{ groupIds: number[]; excludeUserIds: number[] }>,
   getProfitDbConfig: () => request('/api/profit/db-config') as Promise<ProfitDbConfigView>,
   saveProfitDbConfig: (fields: ProfitDbFields) => request('/api/profit/db-config', { method: 'PUT', body: JSON.stringify(fields) }) as Promise<ProfitDbConfigView>,
   clearProfitDbConfig: () => request('/api/profit/db-config', { method: 'DELETE' }) as Promise<ProfitDbConfigView>,

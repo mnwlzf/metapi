@@ -130,13 +130,17 @@ describe('profit downstream scope and archive', () => {
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
 
-  it('does not archive a user-filtered read, which holds only part of the day', async () => {
-    await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7], userIds: [9] });
+  it('drops an excluded user from the revenue and reports what was dropped', async () => {
+    const overview = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7], excludeUserIds: [9] });
 
-    expect(mocks.fetchDownstreamDay).toHaveBeenCalledWith({
-      day: YESTERDAY, timeZone: TIME_ZONE, userIds: [9],
-    });
-    expect(mocks.writeProfitDay).not.toHaveBeenCalled();
+    // The grain is fetched whole; exclusion is applied when interpreting it.
+    expect(mocks.fetchDownstreamDay).toHaveBeenCalledWith({ day: YESTERDAY, timeZone: TIME_ZONE });
+    expect(overview.downstream.amount).toBe(0);
+    expect(overview.downstream.excludedByUser).toBe(30);
+    expect(overview.users.map((user) => [user.userName, user.excluded])).toEqual([['u9', true]]);
+    // The archive still stores the complete day, so the exclusion can be undone later.
+    const written = mocks.writeProfitDay.mock.calls[0]?.[0] as ProfitDayRecord;
+    expect(written.rows).toHaveLength(2);
   });
 
   it('never archives today', async () => {

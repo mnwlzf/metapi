@@ -49,9 +49,9 @@ export type ProfitDownstreamStatus = 'ok' | 'unconfigured' | 'error';
 
 export type ProfitDownstream = {
   /**
-   * Spend inside the selected groups. `null` when the database is unreachable or
-   * no group has been declared as ours yet — in that case there is no honest
-   * number to show.
+   * Spend inside the selected groups, minus the excluded users. `null` when the
+   * database is unreachable or no group has been declared as ours yet — in that
+   * case there is no honest number to show.
    */
   amount: number | null;
   requests: number | null;
@@ -61,6 +61,12 @@ export type ProfitDownstream = {
    * silent.
    */
   excluded: number;
+  /**
+   * Spend inside the claimed groups that was dropped because the user is on the
+   * exclusion list — for example the operator's own account, whose usage costs
+   * nothing and must not be booked as revenue.
+   */
+  excludedByUser: number;
   configured: boolean;
   /** `archive` = read from this installation's record, not the live database. */
   source?: 'live' | 'archive';
@@ -103,6 +109,8 @@ export type ProfitUserRow = {
   userName: string;
   downstream: number;
   requests: number;
+  /** Whether this user's spend is dropped from the downstream figure. */
+  excluded: boolean;
 };
 
 export type ProfitTotals = {
@@ -129,7 +137,8 @@ export type ProfitOverview = {
   notices: ProfitNotice[];
   filters: {
     groupIds: number[];
-    userIds: number[];
+    /** Users whose spend is dropped from the downstream figure. */
+    excludeUserIds: number[];
   };
 };
 

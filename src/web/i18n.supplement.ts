@@ -2335,4 +2335,9 @@ export const zhToEnSupplemental: Record<string, string> = {
   '排序': 'Sort',
   '选择归属分组': 'Claim groups',
   '金额从高到低': 'Highest spend first',
+  '不排除': 'None excluded',
+  '已排除指定用户': 'Excluded users',
+  '归属分组内默认全部计入；取消勾选该用户，他的消费就不算进下游收入（例如自己的账号）。': 'Everyone in the claimed groups counts by default; untick a user to drop their spend from downstream revenue (for example your own account).',
+  '排除用户': 'Exclude users',
+  '计入': 'Counted',
 };

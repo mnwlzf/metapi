@@ -85,7 +85,10 @@ export function ProfitGroupTable({ groups, total, isMobile, onToggleGroup }: Com
   );
 }
 
-export function ProfitUserTable({ users, total, isMobile }: Common & { users: ProfitUserRow[] }) {
+export function ProfitUserTable({ users, total, isMobile, onToggleUser }: Common & {
+  users: ProfitUserRow[];
+  onToggleUser: (userId: number) => void;
+}) {
   if (users.length === 0) {
     return <div className="profit-empty">{tr('所选范围内没有用户消费记录。')}</div>;
   }
@@ -93,7 +96,16 @@ export function ProfitUserTable({ users, total, isMobile }: Common & { users: Pr
     return (
       <div className="profit-card-list">
         {users.map((row) => (
-          <MobileCard key={row.userId} title={row.userName}>
+          <MobileCard
+            key={row.userId}
+            title={row.userName}
+            headerActions={(
+              <label className="profit-scope-toggle">
+                <input type="checkbox" checked={!row.excluded} onChange={() => onToggleUser(row.userId)} />
+                <span>{tr('计入')}</span>
+              </label>
+            )}
+          >
             <MobileField label={tr('下游消费')} value={money(row.downstream)} />
             <MobileField label={tr('请求数')} value={count(row.requests)} />
             <MobileField label={tr('占比')} value={share(row.downstream, total)} />
@@ -107,6 +119,7 @@ export function ProfitUserTable({ users, total, isMobile }: Common & { users: Pr
       <table className="data-table">
         <thead>
           <tr>
+            <th>{tr('计入')}</th>
             <th>{tr('用户')}</th>
             <th>{tr('下游消费')}</th>
             <th>{tr('请求数')}</th>
@@ -115,7 +128,15 @@ export function ProfitUserTable({ users, total, isMobile }: Common & { users: Pr
         </thead>
         <tbody>
           {users.map((row) => (
-            <tr key={row.userId}>
+            <tr key={row.userId} className={row.excluded ? 'is-excluded' : undefined}>
+              <td>
+                <input
+                  type="checkbox"
+                  checked={!row.excluded}
+                  aria-label={`${row.userName} ${tr('计入')}`}
+                  onChange={() => onToggleUser(row.userId)}
+                />
+              </td>
               <td>{row.userName}</td>
               <td className="profit-amount">{money(row.downstream)}</td>
               <td>{count(row.requests)}</td>

@@ -40,15 +40,15 @@ function overview(overrides: Partial<ProfitOverview> = {}): ProfitOverview {
       oldestAsOf: '2026-12-02T03:38:14.342Z',
       newestAsOf: '2026-12-02T03:38:14.342Z',
     },
-    downstream: { amount: 30, requests: 300, excluded: 5, configured: true, source: 'live' },
+    downstream: { amount: 30, requests: 300, excluded: 5, excludedByUser: 0, configured: true, source: 'live' },
     profit: { amount: 17.5, margin: 17.5 / 30, low: 17, high: 17.5 },
     groups: [
       { groupId: 7, groupName: 'mine', downstream: 28, requests: 280, selected: true },
       { groupId: 9, groupName: 'other', downstream: 2, requests: 20, selected: false },
     ],
-    users: [{ userId: 5, userName: 'u5', downstream: 28, requests: 280 }],
+    users: [{ userId: 5, userName: 'u5', downstream: 28, requests: 280, excluded: false }],
     notices: [],
-    filters: { groupIds: [7], userIds: [] },
+    filters: { groupIds: [7], excludeUserIds: [] },
     ...overrides,
   };
 }
@@ -87,8 +87,8 @@ beforeEach(() => {
   mocks.overview.mockResolvedValue(overview());
   mocks.dimensions.mockResolvedValue({ status: 'ok', groups: [{ groupId: 7, name: 'mine', platform: null, status: null }], users: [], truncated: false });
   mocks.dbConfig.mockResolvedValue({ configured: true, host: 'db', port: '5432', database: 'sub2api', user: 'metapi_ro', updatedAt: null });
-  mocks.scope.mockResolvedValue({ groupIds: [], userIds: [] });
-  mocks.saveScope.mockResolvedValue({ groupIds: [], userIds: [] });
+  mocks.scope.mockResolvedValue({ groupIds: [], excludeUserIds: [] });
+  mocks.saveScope.mockResolvedValue({ groupIds: [], excludeUserIds: [] });
 });
 
 afterEach(() => {
@@ -125,7 +125,7 @@ describe('profit workspace with a shared downstream platform', () => {
     // Scope writes are debounced so a burst of clicks saves once.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 500)); });
 
-    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], userIds: [] });
+    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 9], excludeUserIds: [] });
   });
 
   it('renders one claim box per group, and none for unowned spend', async () => {
@@ -143,7 +143,7 @@ describe('profit workspace with a shared downstream platform', () => {
   });
 
   it('adopts the saved scope when the URL carries none', async () => {
-    mocks.scope.mockResolvedValue({ groupIds: [7], userIds: [] });
+    mocks.scope.mockResolvedValue({ groupIds: [7], excludeUserIds: [] });
     await mount('/profit');
     await act(async () => { await Promise.resolve(); });
 
@@ -153,9 +153,9 @@ describe('profit workspace with a shared downstream platform', () => {
 
   it('asks for a scope when the platform total would include other sellers', async () => {
     mocks.overview.mockResolvedValue(overview({
-      downstream: { amount: null, requests: null, excluded: 0, configured: true, source: 'live' },
+      downstream: { amount: null, requests: null, excluded: 0, excludedByUser: 0, configured: true, source: 'live' },
       notices: [{ code: 'downstream-scope-required', level: 'warning' }],
-      filters: { groupIds: [], userIds: [] },
+      filters: { groupIds: [], excludeUserIds: [] },
     }));
     await mount('/profit');
     expect(bodyText()).toContain('尚未选择归属分组');

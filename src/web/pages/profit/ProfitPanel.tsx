@@ -55,7 +55,7 @@ export default function ProfitPanel() {
   const tab = parseProfitTab(params.get('tab'));
   const day = params.get('day') || '';
   const groupIds = useMemo(() => parseIds(params.get('groupIds')), [params]);
-  const userIds = useMemo(() => parseIds(params.get('userIds')), [params]);
+  const excludeUserIds = useMemo(() => parseIds(params.get('excludeUserIds')), [params]);
 
   const merge = useCallback((next: Record<string, string | number[] | undefined>) => {
     const merged = new URLSearchParams(params);
@@ -78,7 +78,7 @@ export default function ProfitPanel() {
         if (scope.groupIds.length > 0) {
           merge({
             groupIds: scope.groupIds,
-            userIds: scope.userIds.length > 0 ? scope.userIds : undefined,
+            excludeUserIds: scope.excludeUserIds.length > 0 ? scope.excludeUserIds : undefined,
           });
         }
       } catch {
@@ -98,7 +98,7 @@ export default function ProfitPanel() {
         mode: tabMode(tab),
         day: tab === 'settled' && day ? day : undefined,
         groupIds,
-        userIds,
+        excludeUserIds,
       });
       setData(overview);
     } catch (caught) {
@@ -106,7 +106,7 @@ export default function ProfitPanel() {
     } finally {
       setLoading(false);
     }
-  }, [tab, day, groupIds, userIds]);
+  }, [tab, day, groupIds, excludeUserIds]);
 
   useEffect(() => {
     if (!scopeReady) return;
@@ -131,18 +131,18 @@ export default function ProfitPanel() {
   }, [tab]);
 
   // The drawer commits once per confirm, so one write per change is enough.
-  const persistScope = useCallback((next: { groupIds: number[]; userIds: number[] }) => {
+  const persistScope = useCallback((next: { groupIds: number[]; excludeUserIds: number[] }) => {
     void api.saveProfitScope(next).catch(() => undefined);
   }, []);
 
   const setGroupScope = useCallback((next: number[]) => {
     merge({ groupIds: next });
-    persistScope({ groupIds: next, userIds });
-  }, [merge, persistScope, userIds]);
+    persistScope({ groupIds: next, excludeUserIds });
+  }, [merge, persistScope, excludeUserIds]);
 
-  const setUserScope = useCallback((next: number[]) => {
-    merge({ userIds: next });
-    persistScope({ groupIds, userIds: next });
+  const setUserExclusions = useCallback((next: number[]) => {
+    merge({ excludeUserIds: next });
+    persistScope({ groupIds, excludeUserIds: next });
   }, [merge, persistScope, groupIds]);
 
   const toggleGroup = useCallback((groupId: number) => {
@@ -151,6 +151,12 @@ export default function ProfitPanel() {
       ? groupIds.filter((id) => id !== groupId)
       : [...groupIds, groupId].sort((left, right) => left - right));
   }, [groupIds, setGroupScope]);
+
+  const toggleUserExclusion = useCallback((userId: number) => {
+    setUserExclusions(excludeUserIds.includes(userId)
+      ? excludeUserIds.filter((id) => id !== userId)
+      : [...excludeUserIds, userId].sort((left, right) => left - right));
+  }, [excludeUserIds, setUserExclusions]);
 
   // Spend per option, so a group or user can be judged by money instead of by name.
   const groupOptions: ScopeOption[] = useMemo(() => {
@@ -260,19 +266,19 @@ export default function ProfitPanel() {
       </div>
 
       <div className="profit-filter-field">
-        <span className="profit-filter-label">{tr('用户')}</span>
+        <span className="profit-filter-label">{tr('排除用户')}</span>
         <div className="profit-filter-control">
-          {chips(userIds, userOptions, (id) => setUserScope(userIds.filter((item) => item !== id)), tr('用户'))}
+          {chips(excludeUserIds, userOptions, (id) => toggleUserExclusion(id), tr('用户'))}
           <ScopeDrawer
-            title={tr('选择用户')}
-            triggerLabel={tr('选择用户')}
+            title={tr('排除用户')}
+            triggerLabel={tr('排除用户')}
             options={userOptions}
-            selected={userIds}
-            onConfirm={setUserScope}
+            selected={excludeUserIds}
+            onConfirm={setUserExclusions}
             emptyText={configured ? tr('该平台暂无用户') : tr('未配置下游数据库，暂无用户')}
             searchPlaceholder={tr('搜索用户')}
             isMobile={isMobile}
-            placeholder={tr('全部用户')}
+            placeholder={tr('不排除')}
           />
         </div>
       </div>
@@ -289,11 +295,11 @@ export default function ProfitPanel() {
         </label>
       )}
 
-      {(scoped || userIds.length > 0) && (
+      {(scoped || excludeUserIds.length > 0) && (
         <button
           type="button"
           className="btn btn-ghost profit-filter-reset"
-          onClick={() => { merge({ groupIds: [], userIds: [] }); persistScope({ groupIds: [], userIds: [] }); }}
+          onClick={() => { merge({ groupIds: [], excludeUserIds: [] }); persistScope({ groupIds: [], excludeUserIds: [] }); }}
         >
           {tr('全部清除')}
         </button>
@@ -403,14 +409,19 @@ export default function ProfitPanel() {
               <div className="profit-section-header">
                 <div>
                   <h3>{tr('用户明细')}</h3>
-                  <p>{tr('只统计归属分组内的用户消费，可再按用户筛选。')}</p>
+                  <p>{tr('归属分组内默认全部计入；取消勾选该用户，他的消费就不算进下游收入（例如自己的账号）。')}</p>
                 </div>
                 <span className="profit-total-chip">
                   {tr('合计')} {money(data.downstream.amount)}
                   {data.downstream.requests !== null && ` · ${count(data.downstream.requests)} ${tr('次请求')}`}
                 </span>
               </div>
-              <ProfitUserTable users={data.users} total={data.downstream.amount} isMobile={isMobile} />
+              <ProfitUserTable
+                users={data.users}
+                total={data.downstream.amount}
+                isMobile={isMobile}
+                onToggleUser={toggleUserExclusion}
+              />
             </section>
           )}
 

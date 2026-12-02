@@ -44,6 +44,8 @@ export type ProfitQuery = {
   day?: string;
   groupIds?: number[];
   userIds?: number[];
+  /** Users whose spend is dropped from the downstream figure. */
+  excludeUserIds?: number[];
 };
 
 type SiteRow = { id: number; name: string; platform: string; status: string };
@@ -63,7 +65,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   const mode: ProfitMode = query.mode === 'settled' ? 'settled' : 'today';
   const day = mode === 'today' ? today : clampSettledDay(parseDay(query.day), today);
   const groupIds = normalizeIds(query.groupIds);
-  const userIds = normalizeIds(query.userIds);
+  const excludeUserIds = normalizeIds(query.excludeUserIds);
   const closed = day < today;
 
   const sites = await loadSites();
@@ -73,7 +75,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     ? await buildSettledUpstream(day, sites, archive)
     : await buildTodayUpstream(day, timeZone, sites);
 
-  const downstream = await buildDownstream({ day, timeZone, groupIds, userIds, archive });
+  const downstream = await buildDownstream({ day, timeZone, groupIds, excludeUserIds, archive });
 
   const notices = buildNotices(mode, upstream, downstream, sites.length);
   const profit = buildProfit(mode, upstream, downstream.summary);
@@ -89,12 +91,12 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     groups: downstream.groups,
     users: downstream.users,
     notices,
-    filters: { groupIds, userIds },
+    filters: { groupIds, excludeUserIds },
   };
 
-  // A day can only be archived from a complete grain: a user filter would store
-  // a subset of the day as if it were the whole day.
-  if (closed && userIds.length === 0) {
+  // The archive always stores the complete grain: both the group scope and the
+  // user exclusion are interpretations applied on read, not a slice of the data.
+  if (closed) {
     await archiveDay({ day, timeZone, downstream, upstream, archive });
   }
   return overview;
@@ -296,7 +298,8 @@ type DownstreamInput = {
   day: string;
   timeZone: string;
   groupIds: number[];
-  userIds: number[];
+  /** Users dropped from the downstream figure, e.g. the operator's own account. */
+  excludeUserIds: number[];
   archive: ProfitDayRecord | null;
 };
 
@@ -308,6 +311,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
         amount: null,
         requests: null,
         excluded: 0,
+        excludedByUser: 0,
         configured: grain.status !== 'unconfigured',
         source: 'live',
         detail: grain.detail,
@@ -321,6 +325,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
   const rows = grain.rows;
   const hasScope = input.groupIds.length > 0;
   const scope = new Set(input.groupIds);
+  const excludedUsers = new Set(input.excludeUserIds);
 
   const totalAll = rows.reduce((sum, row) => sum + row.downstream, 0);
 
@@ -328,20 +333,33 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
   const userMap = new Map<number, ProfitUserRow>();
   let scopedAmount = 0;
   let scopedRequests = 0;
+  let inScopeAll = 0;
+  let excludedByUser = 0;
 
   for (const row of rows) {
     const inScope = hasScope && row.groupId !== null && scope.has(row.groupId);
+    const userExcluded = excludedUsers.has(row.userId);
+
     if (inScope) {
-      scopedAmount += row.downstream;
-      scopedRequests += row.requests;
+      inScopeAll += row.downstream;
+      if (userExcluded) {
+        excludedByUser += row.downstream;
+      } else {
+        scopedAmount += row.downstream;
+        scopedRequests += row.requests;
+      }
+      // Excluded users stay in the list, flagged, so the decision can be undone
+      // from the same table.
       const user = userMap.get(row.userId) ?? {
         userId: row.userId,
         userName: row.userName || `#${row.userId}`,
         downstream: 0,
         requests: 0,
+        excluded: userExcluded,
       };
       user.downstream += row.downstream;
       user.requests += row.requests;
+      user.excluded = userExcluded;
       userMap.set(row.userId, user);
     }
 
@@ -364,7 +382,10 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
     summary: {
       amount: hasScope ? scopedAmount : null,
       requests: hasScope ? scopedRequests : null,
-      excluded: hasScope ? totalAll - scopedAmount : 0,
+      // Spend outside the claimed groups belongs to other sellers.
+      excluded: hasScope ? totalAll - inScopeAll : 0,
+      // Spend inside the claimed groups that the exclusion list removed.
+      excludedByUser,
       configured: true,
       source: grain.archived ? 'archive' : 'live',
     },
@@ -387,7 +408,6 @@ async function resolveGrain(input: DownstreamInput): Promise<GrainResult> {
   const result = await fetchDownstreamDay({
     day: input.day,
     timeZone: input.timeZone,
-    userIds: input.userIds,
   });
   if (!result.ok) return { ok: false, status: result.status, detail: result.detail };
   return {
