@@ -29,8 +29,8 @@ import PageJumpInput from '../components/PageJumpInput.js';
 import PaginationControls from '../components/PaginationControls.js';
 import ListPage from '../components/ListPage.js';
 import { parseProxyLogPathMeta } from './helpers/proxyLogPathMeta.js';
-import {DEFAULT_PROXY_DEBUG_SETTINGS, DEBUG_REFRESH_INTERVAL_MS, DEBUG_TRACE_PAGE_SIZE, EMPTY_SUMMARY, TRACE_TABLE_LIMIT, formatCompactNumber, buildBillingProcessLines, buildProxyDebugSettingsPayload, buildProxyLogsRouteSearch, firstByteColor, formatBillingDetailSummary, formatFirstByteLabel, formatLatency, formatProxyDebugCaptureSummary, formatProxyDebugTargetSummary, formatProxyLogTokenValue, formatProxyLogUsageSource, formatStreamModeLabel, formatTokensPerSecond, latencyColor, normalizeProxyDebugSettings, parseStoredDebugPreview, persistDebugTracePanelExpanded, readProxyLogsRouteState, readStoredDebugTracePanelExpanded, renderDownstreamKeySummary, proxyLogKeyChipColors, resolveProxyLogClientDisplay, proxyLogRetryColor, resolveProxyLogInputTokens, resolveRateCapDisplay, toApiTimeBoundary, formatProxyLogTokenPair, type ProxyDebugSettingsState, type ProxyLogRenderItem} from './helpers/proxyLogsHelpers.js';
-import {CompactSummaryMetric, copyTextToClipboard, renderProxyLogClientCell, ProxyLogTimingCell, StreamModeIcon} from './helpers/proxyLogsUi.js';
+import {DEFAULT_PROXY_DEBUG_SETTINGS, DEBUG_REFRESH_INTERVAL_MS, DEBUG_TRACE_PAGE_SIZE, EMPTY_SUMMARY, TRACE_TABLE_LIMIT, formatCompactNumber, buildBillingProcessLines, buildProxyDebugSettingsPayload, buildProxyLogsRouteSearch, firstByteColor, formatBillingDetailSummary, formatFirstByteLabel, formatLatency, formatProxyDebugCaptureSummary, formatProxyDebugTargetSummary, formatProxyLogTokenValue, formatProxyLogUsageSource, formatStreamModeLabel, formatTokensPerSecond, latencyColor, normalizeProxyDebugSettings, parseStoredDebugPreview, persistDebugTracePanelExpanded, readProxyLogsRouteState, readStoredDebugTracePanelExpanded, renderDownstreamKeySummary, proxyLogKeyChipColors, resolveProxyLogClientDisplay, proxyLogRetryColor, resolveProxyLogInputTokens, resolveProxyLogRequestKind, resolveRateCapDisplay, toApiTimeBoundary, formatProxyLogTokenPair, type ProxyDebugSettingsState, type ProxyLogRenderItem} from './helpers/proxyLogsHelpers.js';
+import {CompactSummaryMetric, copyTextToClipboard, renderProxyLogClientCell, ProxyLogRequestKindChip, ProxyLogTimingCell, StreamModeIcon} from './helpers/proxyLogsUi.js';
 import {
   renderTraceStatusBadge,
   ProxyDebugTraceDetailPanel,
@@ -1587,6 +1587,7 @@ export default function ProxyLogs() {
               const firstByteLabel = formatFirstByteLabel(
                 detailLog.firstByteLatencyMs,
               );
+              const requestKind = resolveProxyLogRequestKind(pathMeta.downstreamPath);
 
               return (
                 <MobileCard
@@ -1602,6 +1603,7 @@ export default function ProxyLogs() {
                         responseModel={detailLog.responseModel}
                         size={11}
                       />
+                      <ProxyLogRequestKindChip kind={requestKind} />
                     </span>
                   )}
                   subtitle={formatDateTimeLocal(log.createdAt)}
@@ -1917,6 +1919,7 @@ export default function ProxyLogs() {
                 const clientDisplay = resolveProxyLogClientDisplay(detailLog, {
                   includeGeneric: true,
                 });
+                const requestKind = resolveProxyLogRequestKind(pathMeta.downstreamPath);
                 const streamModeLabel = formatStreamModeLabel(
                   detailLog.isStream,
                 );
@@ -2047,17 +2050,20 @@ export default function ProxyLogs() {
                         )}
                       </td>
                       <td>
-                        <ModelBadge
-                          model={log.modelRequested}
-                          actualModel={log.modelActual}
-                          responseModel={log.responseModel}
-                          site={{
-                            name: log.siteName,
-                            url: log.siteUrl,
-                            id: siteIdByName.get(String(log.siteName || '').trim()),
-                          }}
-                          style={{ alignSelf: 'flex-start' }}
-                        />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <ModelBadge
+                            model={log.modelRequested}
+                            actualModel={log.modelActual}
+                            responseModel={log.responseModel}
+                            site={{
+                              name: log.siteName,
+                              url: log.siteUrl,
+                              id: siteIdByName.get(String(log.siteName || '').trim()),
+                            }}
+                            style={{ alignSelf: 'flex-start' }}
+                          />
+                          <ProxyLogRequestKindChip kind={requestKind} />
+                        </div>
                       </td>
                       <td
                         style={{

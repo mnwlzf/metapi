@@ -19,10 +19,14 @@ const safeUpdateSurfaceProxyDebugSelectionMock = vi.fn();
 const safeUpdateSurfaceProxyDebugCandidatesMock = vi.fn();
 const safeInsertSurfaceProxyDebugAttemptMock = vi.fn();
 const safeFinalizeSurfaceProxyDebugTraceMock = vi.fn();
+const insertValuesMock = vi.fn();
 const dbInsertMock = vi.fn((_arg?: any) => ({
-  values: () => ({
-    run: () => undefined,
-  }),
+  values: (values?: unknown) => {
+    insertValuesMock(values);
+    return {
+      run: () => undefined,
+    };
+  },
 }));
 
 vi.mock('undici', async () => {
@@ -116,7 +120,7 @@ vi.mock('../../db/index.js', () => ({
   hasProxyLogBillingDetailsColumn: async () => false,
   hasProxyLogClientColumns: async () => false,
   hasProxyLogDownstreamApiKeyIdColumn: async () => false,
-  hasProxyLogStreamTimingColumns: async () => false,
+  hasProxyLogStreamTimingColumns: async () => true,
   schema: {
     proxyLogs: {},
     siteApiEndpoints: {
@@ -151,6 +155,7 @@ describe('claude count_tokens proxy route', () => {
     safeUpdateSurfaceProxyDebugCandidatesMock.mockReset();
     safeInsertSurfaceProxyDebugAttemptMock.mockReset();
     safeFinalizeSurfaceProxyDebugTraceMock.mockReset();
+    insertValuesMock.mockReset();
     dbInsertMock.mockClear();
 
     startSurfaceProxyDebugTraceMock.mockResolvedValue({
@@ -241,6 +246,22 @@ describe('claude count_tokens proxy route', () => {
         content: [{ type: 'text', text: 'count these tokens', cache_control: { type: 'ephemeral' } }],
       },
     ]);
+
+    // The usage log renders a row from these fields alone. A counting call has
+    // no output, no throughput and no spend, so the row must say what it was:
+    // non-stream, and its downstream path carried in the log message (that path
+    // is what the log UI reads to label the row as a token count).
+    const logRow = insertValuesMock.mock.calls.at(-1)?.[0] as Record<string, unknown> | undefined;
+    expect(logRow).toMatchObject({
+      status: 'success',
+      httpStatus: 200,
+      isStream: false,
+      promptTokens: null,
+      completionTokens: null,
+      totalTokens: null,
+      estimatedCost: null,
+    });
+    expect(String(logRow?.errorMessage)).toContain('[downstream:/v1/messages/count_tokens]');
   });
 
   it('supports /v1/messages/count_tokens for openai-platform gateways that expose Claude messages endpoints', async () => {

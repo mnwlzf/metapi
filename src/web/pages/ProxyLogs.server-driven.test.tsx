@@ -910,6 +910,63 @@ describe('ProxyLogs server-driven page', () => {
     }
   });
 
+  it('labels a token-count row instead of leaving its usage cells unexplained', async () => {
+    apiMock.getProxyLogs.mockResolvedValue(buildListResponse({
+      items: [
+        {
+          id: 202,
+          createdAt: '2026-12-01 11:40:44',
+          modelRequested: 'claude-opus-5-5',
+          modelActual: 'claude-opus-5-5',
+          status: 'success',
+          latencyMs: 301,
+          isStream: false,
+          promptTokens: null,
+          completionTokens: null,
+          totalTokens: null,
+          retryCount: 0,
+          estimatedCost: null,
+          // Exactly what the count_tokens surface records: the identifying
+          // prefix tokens and nothing else.
+          errorMessage: '[client:claude-code] [downstream:/v1/messages/count_tokens]',
+          username: 'tester',
+          siteName: 'main-site',
+          siteUrl: 'https://main-site.example.com',
+          clientFamily: 'claude-code',
+          downstreamKeyName: 'claude-ccmax',
+        },
+      ],
+    }));
+
+    let root!: WebTestRenderer;
+
+    try {
+      await act(async () => {
+        root = create(
+          <MemoryRouter initialEntries={['/logs']}>
+            <ToastProvider>
+              <ProxyLogs />
+            </ToastProvider>
+          </MemoryRouter>,
+        );
+      });
+      await flushMicrotasks();
+
+      const row = root!.root.find((node) => (
+        node.type === 'tr' && node.props['data-testid'] === 'proxy-log-row-202'
+      ));
+      const rowText = collectText(row);
+      // A counting call has no output, throughput or spend; the row must say so
+      // rather than look like a chat request whose usage failed to record.
+      expect(root!.root.findAllByProps({ 'data-testid': 'proxy-log-request-kind' })).toHaveLength(1);
+      expect(rowText).toContain('计数');
+      expect(rowText).toContain('- / -');
+      expect(rowText).toContain('301ms');
+    } finally {
+      root?.unmount();
+    }
+  });
+
   it('re-queries the server for status and search changes instead of filtering locally', async () => {
     let root!: WebTestRenderer;
 

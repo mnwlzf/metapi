@@ -11,6 +11,7 @@ import {
   proxyLogRetryColor,
   proxyLogTimingTextColor,
   resolveProxyLogInputTokens,
+  resolveProxyLogRequestKind,
 } from './proxyLogsHelpers.js';
 
 describe('usage log cache-aware token display', () => {
@@ -130,5 +131,22 @@ describe('throughput display', () => {
     expect(formatTokensPerSecond(0, 1000)).toBeNull();
     expect(formatTokensPerSecond(100, 0)).toBeNull();
     expect(formatTokensPerSecond(null, null)).toBeNull();
+  });
+});
+
+describe('request kind', () => {
+  it('labels a token-count call from the recorded downstream path', () => {
+    expect(resolveProxyLogRequestKind('/v1/messages/count_tokens')).toBe('count_tokens');
+    expect(resolveProxyLogRequestKind('/v1/messages/count_tokens?beta=true')).toBe('count_tokens');
+    expect(resolveProxyLogRequestKind(' /v1/Messages/Count_Tokens ')).toBe('count_tokens');
+  });
+
+  it('leaves generation requests unlabelled', () => {
+    expect(resolveProxyLogRequestKind('/v1/messages')).toBeNull();
+    expect(resolveProxyLogRequestKind('/v1/chat/completions')).toBeNull();
+    expect(resolveProxyLogRequestKind('/v1/responses')).toBeNull();
+    expect(resolveProxyLogRequestKind('')).toBeNull();
+    expect(resolveProxyLogRequestKind(null)).toBeNull();
+    expect(resolveProxyLogRequestKind(undefined)).toBeNull();
   });
 });

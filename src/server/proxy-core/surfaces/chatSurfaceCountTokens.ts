@@ -377,6 +377,12 @@ export async function handleClaudeCountTokensSurfaceRequest(
             modelRequested: requestedModel,
         status: 'success',
         httpStatus: upstream.status,
+        // A token count is a plain request/response exchange, and its failure
+        // paths below already say so. Recording the shape here keeps every
+        // count_tokens row in the usage log readable: without it the row showed
+        // an empty 模式 cell next to empty token/cost cells, which reads as a
+        // chat request whose usage went missing rather than a counting call.
+        isStream: false,
         latencyMs: latency,
         errorMessage: null,
         retryCount,

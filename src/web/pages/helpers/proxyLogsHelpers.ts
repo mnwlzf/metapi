@@ -275,6 +275,26 @@ export function formatStreamModeLabel(isStream: boolean | null | undefined) {
   return isStream ? tr('流式') : tr('非流');
 }
 
+/**
+ * What a usage-log row actually asked the upstream for, read from the
+ * downstream path the proxy recorded on the row.
+ *
+ * `count_tokens` is the one non-generation endpoint metapi proxies: Claude
+ * clients call it before a turn to size the prompt, so its row legitimately has
+ * no output tokens, no throughput and no spend. Naming the kind keeps those
+ * rows from reading like a chat request whose usage went missing.
+ */
+export type ProxyLogRequestKind = 'count_tokens';
+
+export function resolveProxyLogRequestKind(
+  downstreamPath?: string | null,
+): ProxyLogRequestKind | null {
+  if (typeof downstreamPath !== 'string') return null;
+  const pathname = downstreamPath.trim().toLowerCase().split('?')[0].split('#')[0];
+  if (!pathname) return null;
+  return pathname.endsWith('/count_tokens') ? 'count_tokens' : null;
+}
+
 export function formatFirstByteLabel(ms: number | null | undefined) {
   if (!Number.isFinite(ms) || typeof ms !== 'number' || ms < 0) return null;
   return `首字 ${formatLatency(ms)}`;

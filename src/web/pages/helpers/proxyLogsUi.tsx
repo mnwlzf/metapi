@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { ProxyLogRenderItem } from './proxyLogsHelpers.js';
+import type { ProxyLogRenderItem, ProxyLogRequestKind } from './proxyLogsHelpers.js';
 import {
   formatProxyLogUseTime,
   getProxyLogFirstTokenVariant,
@@ -423,6 +423,29 @@ export function StreamModeIcon({
           strokeLinecap="round"
         />
       </svg>
+    </span>
+  );
+}
+
+/**
+ * Marker for a row whose downstream call was not a generation request
+ * (`count_tokens`). Sits next to the model so the empty throughput / input-output
+ * / cost cells read as "not applicable" instead of "failed to record".
+ */
+export function ProxyLogRequestKindChip({
+  kind,
+}: {
+  kind: ProxyLogRequestKind | null | undefined;
+}) {
+  if (!kind) return null;
+  return (
+    <span
+      data-testid="proxy-log-request-kind"
+      className="badge badge-muted"
+      title={tr('Token 计数请求：只统计输入 token，不产生输出，也不计费')}
+      style={{ fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}
+    >
+      {tr('计数')}
     </span>
   );
 }
