@@ -204,28 +204,48 @@ export default function ProfitPanel() {
   const configured = data?.downstream.configured ?? false;
   const scoped = groupIds.length > 0;
 
+  /**
+   * Chips are a reminder, not a list.
+   *
+   * A scope can legitimately hold hundreds of users; rendering one chip per id
+   * buried the whole page. Show a few, then a count — the picker is where the full
+   * selection is managed.
+   */
   const chips = (
     scopeIds: number[],
     options: ScopeOption[],
     onRemove: (id: number) => void,
     noun: string,
-  ) => (
-    <>
-      {scopeIds.map((id) => (
-        <button
-          key={id}
-          type="button"
-          className="profit-chip"
-          aria-label={`${tr('移除')}${labelFor(options, id)}`}
-          onClick={() => onRemove(id)}
-        >
-          <span>{labelFor(options, id)}</span>
-          <span aria-hidden="true">×</span>
-          <span className="visually-hidden">{noun}</span>
-        </button>
-      ))}
-    </>
-  );
+    limit = 4,
+  ) => {
+    const shown = scopeIds.slice(0, limit);
+    const hidden = scopeIds.length - shown.length;
+    return (
+      <>
+        {shown.map((id) => {
+          const label = labelFor(options, id);
+          return (
+            <button
+              key={id}
+              type="button"
+              className="profit-chip"
+              title={`${tr('移除')}${label}`}
+              aria-label={`${tr('移除')}${noun} ${label}`}
+              onClick={() => onRemove(id)}
+            >
+              <span>{label}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          );
+        })}
+        {hidden > 0 && (
+          <span className="profit-chip-more" aria-label={`${hidden} ${tr('更多')}${noun}`}>
+            +{hidden}
+          </span>
+        )}
+      </>
+    );
+  };
 
   const filterBar = (
     <div className="profit-filter-bar">

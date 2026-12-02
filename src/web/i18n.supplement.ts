@@ -2330,4 +2330,5 @@ export const zhToEnSupplemental: Record<string, string> = {
   '未连接': 'Not connected',
   '未选择归属分组': 'No group claimed',
   '选择用户': 'Pick users',
+  '更多': 'more',
 };

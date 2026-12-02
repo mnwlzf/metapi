@@ -173,6 +173,24 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(renderer!.root.findAllByType('input').some((node) => node.props.value === 'metapi_ro')).toBe(true);
   });
 
+  it('does not flood the page when the scope holds many ids', async () => {
+    // A real scope can hold hundreds of users; one chip each buried the page.
+    await mount('/profit?tab=groups&groupIds=7,9,11,13,15,17,19,21');
+    const chips = renderer!.root.findAllByType('button')
+      .filter((node) => String(node.props.className || '').includes('profit-chip'));
+    expect(chips).toHaveLength(4);
+    expect(bodyText()).toContain('+4');
+  });
+
+  it('keeps category wording out of the visible chip text', async () => {
+    await mount('/profit?tab=groups&groupIds=7');
+    const chip = renderer!.root.findAllByType('button')
+      .find((node) => String(node.props.className || '').includes('profit-chip'));
+    // The noun belongs in the accessible name, not next to every chip.
+    expect(textOf(chip!)).toBe('mine×');
+    expect(chip!.props['aria-label']).toContain('分组');
+  });
+
   it('shows an error banner when the overview request fails, and can retry', async () => {
     mocks.overview.mockRejectedValueOnce(new Error('boom'));
     await mount();
