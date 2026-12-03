@@ -1,4 +1,5 @@
 import { readAdminSnapshot, writeAdminSnapshot } from './adminSnapshotStore.js';
+import type { ProfitUsageGrain } from '../shared/profit.js';
 
 /**
  * Durable per-day record of the downstream platform.
@@ -16,14 +17,7 @@ import { readAdminSnapshot, writeAdminSnapshot } from './adminSnapshotStore.js';
 export const PROFIT_DAY_NAMESPACE = 'profit-day';
 const RETENTION_DAYS = 400;
 
-export type ProfitDayGrainRow = {
-  groupId: number | null;
-  groupName: string;
-  userId: number;
-  userName: string;
-  downstream: number;
-  requests: number;
-};
+export type ProfitDayGrainRow = ProfitUsageGrain;
 
 export type ProfitDayUpstreamSite = {
   siteId: number;

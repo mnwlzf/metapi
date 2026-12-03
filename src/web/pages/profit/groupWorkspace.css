@@ -1,0 +1,33 @@
+.pg-workspace { overflow: hidden; }
+.pg-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 20px 22px 16px; }
+.pg-heading h3 { margin: 0 0 6px; font-size: 16px; }
+.pg-heading p { margin: 0; max-width: 680px; font-size: 12px; line-height: 1.7; color: var(--color-text-secondary); }
+.pg-heading > a { flex-shrink: 0; }
+.pg-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 14px 22px; border-block: 1px solid var(--color-border-light); background: var(--color-bg-inset); font-size: 12px; color: var(--color-text-secondary); }
+.pg-stats strong { color: var(--color-text-primary); font-size: 16px; font-variant-numeric: tabular-nums; margin-left: 8px; }
+.pg-stats > :last-child { margin-left: auto; }
+.pg-tools { display: flex; gap: 10px; padding: 18px 22px 8px; }
+.pg-tools input { flex: 1; min-width: 140px; }
+.pg-tools select { width: auto; max-width: 180px; }
+.pg-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 22px 12px; }
+.pg-batch > span { margin-right: auto; font-size: 12px; color: var(--color-text-secondary); }
+.pg-batch .btn { font-size: 12px; }
+.pg-table td strong { display: block; font-size: 13px; max-width: 280px; overflow-wrap: anywhere; }
+.pg-table td small { display: block; margin-top: 5px; font-size: 11px; color: var(--color-text-secondary); }
+.pg-ownership { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; font-size: 12px; white-space: nowrap; min-height: 32px; }
+.pg-ownership input { width: 16px; height: 16px; accent-color: var(--color-primary); cursor: pointer; }
+.pg-table tbody tr:hover { background: var(--color-bg-inset); }
+.pg-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px; border-top: 1px solid var(--color-border-light); font-size: 12px; color: var(--color-text-secondary); }
+.pg-pagination > div { display: flex; align-items: center; gap: 12px; }
+.pg-catalog-notice { padding: 10px 22px; font-size: 12px; color: var(--color-warning); }
+.pg-mobile-list { padding: 0 14px 14px; display: grid; gap: 10px; }
+@media (max-width: 768px) {
+  .pg-heading { padding: 16px; flex-wrap: wrap; gap: 10px; }
+  .pg-stats { padding: 12px 16px; gap: 10px 18px; }
+  .pg-stats > :last-child { width: 100%; margin-left: 0; }
+  .pg-tools { padding: 14px 16px 6px; flex-wrap: wrap; }
+  .pg-tools input { flex-basis: 100%; }
+  .pg-tools select { flex: 1; max-width: none; min-width: 0; }
+  .pg-batch { padding-inline: 16px; }
+  .pg-pagination { padding-inline: 12px; }
+}

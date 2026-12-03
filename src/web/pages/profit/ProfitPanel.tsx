@@ -6,7 +6,10 @@ import { tr } from '../../i18n.js';
 import type { ProfitExclusion, ProfitGroupOption, ProfitNotice, ProfitOverview } from '../../../server/shared/profit.js';
 import ScopeDrawer, { type ScopeOption } from './ScopeDrawer.js';
 import ProfitSummary, { ProfitSiteTable } from './ProfitSummary.js';
-import { ProfitGroupTable, ProfitUsersByGroup } from './ProfitBreakdown.js';
+import { ProfitUsersByGroup } from './ProfitBreakdown.js';
+import ProfitGroupWorkspace from './ProfitGroupWorkspace.js';
+import ProfitUsageAnalysis from './ProfitUsageAnalysis.js';
+import { mergeProfitGroups } from './profitGroups.js';
 import ProfitConnectionSettings from './ProfitConnectionSettings.js';
 import {
   dayInZone,
@@ -44,6 +47,13 @@ export default function ProfitPanel() {
   const [loading, setLoading] = useState(false);
   const [groups, setGroups] = useState<ProfitGroupOption[]>([]);
   const [scopeReady, setScopeReady] = useState(false);
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ok' | 'error'>('loading');
+  const [scopeSaving, setScopeSaving] = useState(false);
+  const [scopeError, setScopeError] = useState('');
+  const [scopeReadFailed, setScopeReadFailed] = useState(false);
+  const scopeWrites = useRef<Promise<unknown>>(Promise.resolve());
+  const scopeWriteVersion = useRef(0);
+  const loadVersion = useRef(0);
   const scopeBootstrapped = useRef(false);
 
   const rawView = params.get('view') ?? params.get('tab') ?? '';
@@ -79,7 +89,6 @@ export default function ProfitPanel() {
     scopeBootstrapped.current = true;
     const needGroups = !params.has('groupIds');
     const needPairs = !params.has('excludePairs');
-    if (!needGroups) setScopeReady(true);
     void (async () => {
       try {
         const scope = await api.getProfitScope();
@@ -88,7 +97,8 @@ export default function ProfitPanel() {
         if (needPairs && scope.exclusions.length > 0) next.excludePairs = scope.exclusions;
         if (next.groupIds || next.excludePairs) merge(next);
       } catch {
-        // A missing scope is not an error; the page simply asks for one.
+        setScopeReadFailed(true);
+        setScopeError(tr('读取已保存的归属与排除规则失败，请刷新页面后重试。'));
       } finally {
         setScopeReady(true);
       }
@@ -97,6 +107,7 @@ export default function ProfitPanel() {
   }, []);
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError('');
     try {
@@ -106,11 +117,11 @@ export default function ProfitPanel() {
         groupIds,
         exclusions,
       });
-      setData(overview);
+      if (version === loadVersion.current) setData(overview);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : tr('读取盈亏数据失败'));
+      if (version === loadVersion.current) setError(caught instanceof Error ? caught.message : tr('读取盈亏数据失败'));
     } finally {
-      setLoading(false);
+      if (version === loadVersion.current) setLoading(false);
     }
   }, [day, groupIds, exclusions]);
 
@@ -119,23 +130,34 @@ export default function ProfitPanel() {
     void load();
   }, [scopeReady, load]);
 
+  const loadCatalog = useCallback(async () => {
+    setCatalogStatus('loading');
+    try {
+      const dimensions = await api.getProfitDimensions();
+      if (dimensions.status !== 'ok') throw new Error(dimensions.detail || 'catalog-unavailable');
+      setGroups(dimensions.groups ?? []);
+      setCatalogStatus('ok');
+    } catch {
+      setCatalogStatus('error');
+    }
+  }, []);
   useEffect(() => {
-    if (view === 'connection') return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const dimensions = await api.getProfitDimensions();
-        if (!cancelled) setGroups(dimensions.groups ?? []);
-      } catch {
-        if (!cancelled) setGroups([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [view]);
+    if (view !== 'connection') void loadCatalog();
+  }, [view, loadCatalog]);
 
   const persistScope = useCallback((next: { groupIds: number[]; exclusions: ProfitExclusion[] }) => {
-    void api.saveProfitScope(next).catch(() => undefined);
-  }, []);
+    if (scopeReadFailed) return;
+    const version = ++scopeWriteVersion.current;
+    setScopeSaving(true);
+    setScopeError('');
+    // Serialize writes so a slower earlier click cannot overwrite the latest scope.
+    scopeWrites.current = scopeWrites.current.catch(() => undefined).then(() => api.saveProfitScope(next))
+      .catch((caught) => {
+        if (version === scopeWriteVersion.current) setScopeError(`${tr('规则未保存，当前仅为预览。')} ${caught instanceof Error ? caught.message : tr('保存失败')}`);
+      }).finally(() => {
+        if (version === scopeWriteVersion.current) setScopeSaving(false);
+      });
+  }, [scopeReadFailed]);
 
   const setGroupScope = useCallback((next: number[]) => {
     merge({ groupIds: next });
@@ -147,13 +169,6 @@ export default function ProfitPanel() {
     persistScope({ groupIds, exclusions: next });
   }, [merge, persistScope, groupIds]);
 
-  const toggleGroup = useCallback((groupId: number) => {
-    if (groupId === 0) return;
-    setGroupScope(groupIds.includes(groupId)
-      ? groupIds.filter((id) => id !== groupId)
-      : [...groupIds, groupId].sort((left, right) => left - right));
-  }, [groupIds, setGroupScope]);
-
   /** Exclusions are per pair: the same account can be mine in one group only. */
   const togglePairExclusion = useCallback((groupId: number, userId: number) => {
     const exists = exclusions.some((pair) => pair.groupId === groupId && pair.userId === userId);
@@ -162,23 +177,12 @@ export default function ProfitPanel() {
       : [...exclusions, { groupId, userId }]);
   }, [exclusions, setExclusions]);
 
-  const groupOptions: ScopeOption[] = useMemo(() => {
-    const spend = new Map<number, number>();
-    for (const row of data?.groups ?? []) {
-      if (row.groupId !== 0) spend.set(row.groupId, row.downstream);
-    }
-    const known = new Set(groups.map((group) => group.groupId));
-    const fromPlatform = groups.map((group) => ({
-      id: group.groupId,
-      label: group.name,
-      meta: group.platform || undefined,
-      amount: spend.get(group.groupId) ?? null,
-    }));
-    const spendOnly = [...spend.entries()]
-      .filter(([id]) => !known.has(id))
-      .map(([id, amount]) => ({ id, label: `#${id}`, meta: undefined, amount }));
-    return [...fromPlatform, ...spendOnly];
-  }, [groups, data]);
+  const workspaceGroups = useMemo(() => mergeProfitGroups(groups, data?.groups ?? [], groupIds,
+    data?.filters.excludedGroupIds ?? []), [groups, data, groupIds]);
+  const groupOptions: ScopeOption[] = useMemo(() => workspaceGroups.filter((row) => row.groupId > 0).map((row) => ({
+    id: row.groupId, label: row.groupName, meta: row.platform ?? undefined,
+    amount: data?.downstream.configured && !data.downstream.detail ? row.downstream : null,
+  })), [workspaceGroups, data]);
 
   const labelFor = (id: number) => groupOptions.find((option) => option.id === id)?.label ?? `#${id}`;
 
@@ -285,7 +289,7 @@ export default function ProfitPanel() {
           <div className="profit-eyebrow">PROFIT</div>
           <h2>{tr('盈亏分析')}</h2>
           <p>
-            {tr('上游为各站点实际消耗，下游为下游平台归属分组内的用户实扣，差额即毛利。')}
+            {tr('上游为实际消耗，下游为归属分组内按排除规则计入的消费，差额为用量毛利。')}
             {data ? <span> · USD · {data.timeZone}</span> : null}
           </p>
         </div>
@@ -328,6 +332,10 @@ export default function ProfitPanel() {
           <button type="button" className="btn btn-ghost" onClick={() => void load()}>{tr('重试')}</button>
         </div>
       )}
+      {scopeError && <div role="alert" className="profit-notice is-error">{scopeError}
+        {!scopeReadFailed && <button type="button" className="btn btn-ghost" disabled={scopeSaving}
+          onClick={() => persistScope({ groupIds, exclusions })}>{tr('重新保存规则')}</button>}
+      </div>}
 
       {data && <Notices notices={data.notices} />}
 
@@ -339,25 +347,12 @@ export default function ProfitPanel() {
         <>
           <ProfitSummary data={data} />
 
-          <section className="card profit-section">
-            <div className="profit-section-header">
-              <div>
-                <h3>{tr('下游分组与归属')}</h3>
-                <p>{tr('勾选属于你的分组；未勾选的分组来自其它来源，会被排除在毛利之外。')}</p>
-              </div>
-              <span className="profit-total-chip">
-                {tr('归属合计')} {money(data.downstream.amount)}
-                {data.downstream.excluded > 0 && ` · ${tr('已排除')} ${money(data.downstream.excluded)}`}
-                {data.downstream.excludedByGroup > 0 && ` · ${tr('已整组排除')} ${money(data.downstream.excludedByGroup)}`}
-              </span>
-            </div>
-            <ProfitGroupTable
-              groups={data.groups}
-              total={data.downstream.amount}
-              isMobile={isMobile}
-              onToggleGroup={toggleGroup}
-            />
-          </section>
+          <ProfitGroupWorkspace groups={workspaceGroups} selected={groupIds} total={data.downstream.amount}
+            isMobile={isMobile} saving={scopeSaving || scopeReadFailed} usageAvailable={data.downstream.configured && data.downstream.status !== 'error' && !data.downstream.detail}
+            activity={data.analytics?.groups}
+            catalogStatus={catalogStatus} onRetryCatalog={() => void loadCatalog()} onChange={setGroupScope} />
+
+          <ProfitUsageAnalysis data={data} isMobile={isMobile} />
 
           <section className="card profit-section">
             <div className="profit-section-header">
@@ -393,7 +388,7 @@ export default function ProfitPanel() {
               {tr('下游连接')} {configured ? tr('已配置') : tr('未配置')}
               {scoped ? ` · ${groupIds.length} ${tr('个归属分组')}` : ` · ${tr('未选择归属分组')}`}
             </span>
-            <span>{tr('今日为监控口径，历史日期为日终重拉后的准确值。')}</span>
+            <span>{tr('按下游消费核算，非现金实收；充值与赠送余额的消费尚未拆分。')}</span>
           </footer>
         </>
       )}

@@ -252,6 +252,38 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(button('重试')).toBeTruthy();
   });
 
+  it('shows catalog groups without spend and keeps ownership writes independent of exclusion rules', async () => {
+    mocks.dimensions.mockResolvedValue({ status: 'ok', groups: [
+      { groupId: 7, name: 'mine', platform: 'openai', status: 'active' },
+      { groupId: 11, name: 'quiet', platform: 'anthropic', status: 'active' },
+    ], users: [], truncated: false });
+    await mount();
+    const box = scopeCheckboxes().find((node) => node.props['aria-label'] === 'quiet 归属');
+    expect(box).toBeTruthy();
+    await act(async () => box!.props.onChange());
+    expect(mocks.saveScope).toHaveBeenCalledWith({ groupIds: [7, 11], exclusions: [] });
+  });
+
+  it('makes failed scope writes visible and retries the current preview', async () => {
+    mocks.saveScope.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ groupIds: [7, 9], exclusions: [] });
+    await mount();
+    await act(async () => scopeCheckboxes()[1].props.onChange());
+    expect(bodyText()).toContain('规则未保存，当前仅为预览');
+    expect(bodyText()).toContain('offline');
+    await act(async () => button('重新保存规则')!.props.onClick());
+    expect(mocks.saveScope).toHaveBeenLastCalledWith({ groupIds: [7, 9], exclusions: [] });
+    expect(bodyText()).not.toContain('规则未保存，当前仅为预览');
+  });
+
+  it('does not overwrite standing exclusions when the initial scope cannot be read', async () => {
+    mocks.scope.mockRejectedValue(new Error('offline'));
+    await mount();
+    expect(bodyText()).toContain('读取已保存的归属与排除规则失败');
+    expect(scopeCheckboxes().every((box) => box.props.disabled)).toBe(true);
+    await act(async () => scopeCheckboxes()[1].props.onChange());
+    expect(mocks.saveScope).not.toHaveBeenCalled();
+  });
+
   it('offers a date control that switches the whole page to a settled day', async () => {
     await mount('/profit?day=2026-12-01&groupIds=7');
     const dateInput = renderer!.root.findAllByType('input')

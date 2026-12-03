@@ -34,7 +34,7 @@ export default function ProfitSummary({ data }: { data: ProfitOverview }) {
 
       <dl className="profit-hero-inputs">
         <div>
-          <dt>{tr('下游消费')}</dt>
+          <dt>{tr('下游计入金额')}</dt>
           <dd>{money(downstream.amount)}</dd>
           <small>
             {downstream.amount === null

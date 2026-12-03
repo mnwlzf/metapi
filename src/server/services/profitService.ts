@@ -14,6 +14,7 @@ import type {
 import { fetchDownstreamDay, type DownstreamUsageRow } from './downstreamUsageService.js';
 import { readProfitDay, writeProfitDay, type ProfitDayGrainRow, type ProfitDayRecord } from './profitDayStore.js';
 import { readProfitScope } from './profitScopeStore.js';
+import { buildProfitAnalytics } from './profitAnalytics.js';
 import { getUsageCollectionConfig, listUsageCollectedRecords } from './usageCollectionStore.js';
 import { shiftUsageDay, usageDay, zonedDayEndUtc } from './usageCollectionPolicy.js';
 import { settleUsageDay } from './usageCollectionService.js';
@@ -101,6 +102,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
     users: downstream.users,
     notices,
     filters: { groupIds, exclusions, excludedGroupIds },
+    analytics: downstream.grain ? buildProfitAnalytics(downstream.grain, groupIds, exclusions, excludedGroupIds) : null,
   };
 
   // The archive always stores the complete grain: both the group scope and the
@@ -334,6 +336,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
   if (!grain.ok) {
     return {
       summary: {
+        status: grain.status,
         amount: null,
         requests: null,
         excluded: 0,
@@ -422,6 +425,7 @@ async function buildDownstream(input: DownstreamInput): Promise<DownstreamBuild>
 
   return {
     summary: {
+      status: 'ok',
       amount: hasScope ? scopedAmount : null,
       requests: hasScope ? scopedRequests : null,
       // Spend outside the claimed groups belongs to other sellers.
@@ -463,6 +467,7 @@ async function resolveGrain(input: DownstreamInput): Promise<GrainResult> {
       userName: row.userName,
       downstream: row.downstream,
       requests: row.requests,
+      ...(row.usage ? { usage: row.usage } : {}),
     })),
   };
 }
@@ -530,10 +535,10 @@ function buildNotices(
   const notices: ProfitNotice[] = [];
   if (siteCount === 0) notices.push({ code: 'no-sites', level: 'info' });
 
-  if (!downstream.summary.configured) {
+  if (downstream.summary.status === 'error' || !downstream.summary.configured) {
     notices.push({
-      code: downstream.summary.detail === 'error' ? 'downstream-db-error' : 'downstream-db-unconfigured',
-      level: downstream.summary.detail === 'error' ? 'error' : 'info',
+      code: downstream.summary.status === 'error' ? 'downstream-db-error' : 'downstream-db-unconfigured',
+      level: downstream.summary.status === 'error' ? 'error' : 'info',
     });
   } else if (downstream.summary.amount === null) {
     // Without a group scope the platform total would include other sellers.

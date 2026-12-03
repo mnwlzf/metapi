@@ -272,4 +272,34 @@ describe('profit downstream scope and archive', () => {
     expect(overview.notices.map((notice) => notice.code)).toContain('downstream-db-unconfigured');
     expect(mocks.writeProfitDay).not.toHaveBeenCalled();
   });
+
+  it('archives model/hour metrics and reinterprets them without refetching a closed day', async () => {
+    const rows = [
+      { ...GRAIN[0], usage: { model: 'model-a', hour: 9, billingType: 0, metrics: {
+        inputTokens: 100, outputTokens: 50, cacheCreationTokens: 0, cacheReadTokens: 20, listAmount: 60,
+        durationMs: 1000, durationSamples: 1, firstTokenMs: 100, firstTokenSamples: 1,
+      } } },
+    ];
+    mocks.fetchDownstreamDay.mockResolvedValue({ ok: true, rows });
+    const live = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+    expect(live.analytics?.totals.revenue).toBe(live.downstream.amount);
+    const written = mocks.writeProfitDay.mock.calls[0][0] as ProfitDayRecord;
+    expect(written.rows[0].usage).toEqual(rows[0].usage);
+    mocks.readProfitDay.mockResolvedValue(written);
+    mocks.fetchDownstreamDay.mockClear();
+    mocks.scope.mockResolvedValue({ groupIds: [7], exclusions: [], excludedGroupIds: [7] });
+    const saved = await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+    expect(saved.analytics?.totals).toMatchObject({ revenue: 0, requests: 300, inputTokens: 100 });
+    expect(saved.downstream.amount).toBe(0);
+    expect(mocks.fetchDownstreamDay).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a downstream read failure from a missing ownership scope', async () => {
+    mocks.fetchDownstreamDay.mockResolvedValue({ ok: false, status: 'error', detail: 'timeout' });
+    const result = await getProfitOverview({ mode: 'today', groupIds: [7] });
+    expect(result.downstream).toMatchObject({ status: 'error', amount: null });
+    expect(result.notices.map((notice) => notice.code)).toContain('downstream-db-error');
+    expect(result.notices.map((notice) => notice.code)).not.toContain('downstream-scope-required');
+    expect(result.analytics).toBeNull();
+  });
 });

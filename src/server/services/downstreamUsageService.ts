@@ -1,11 +1,12 @@
-import type { ProfitDimensions, ProfitGroupOption, ProfitUserOption } from '../shared/profit.js';
+import type { ProfitDimensions, ProfitGroupOption, ProfitUserOption, ProfitUsageDimension } from '../shared/profit.js';
 import { queryDownstreamDb } from './sub2apiReadOnlyDb.js';
 
 /**
  * Downstream spend read from the single downstream platform.
  *
  * "Downstream" is `usage_logs.actual_cost`: what the platform actually deducted
- * from its users. `total_cost` is list price and is deliberately not used.
+ * from its users. `total_cost` is only a list-price reference, never revenue or
+ * upstream cost. Model/hour/billing dimensions retain the original pair grain.
  *
  * The platform is shared with other sellers, so a day's rows are aggregated per
  * group — the operator then declares which groups are theirs. Grabbing the grain
@@ -23,6 +24,7 @@ export type DownstreamUsageRow = {
   userName: string;
   downstream: number;
   requests: number;
+  usage?: ProfitUsageDimension;
 };
 
 export type DownstreamUsageResult =
@@ -41,6 +43,18 @@ type RawRow = {
   user_name: string | null;
   downstream: string | number;
   requests: string | number;
+  model: string;
+  hour: string | number;
+  billing_type: string | number;
+  input_tokens: string | number;
+  output_tokens: string | number;
+  cache_creation_tokens: string | number;
+  cache_read_tokens: string | number;
+  list_amount: string | number;
+  duration_ms: string | number;
+  duration_samples: string | number;
+  first_token_ms: string | number;
+  first_token_samples: string | number;
 };
 
 const DAY_BOUNDS_CTE = `
@@ -64,13 +78,27 @@ export async function fetchDownstreamDay(input: DownstreamQueryInput): Promise<D
            ul.user_id,
            COALESCE(NULLIF(u.username, ''), u.email, '') AS user_name,
            COALESCE(SUM(ul.actual_cost), 0)::float8 AS downstream,
-           COUNT(*)::bigint AS requests
+           COUNT(*)::bigint AS requests,
+           COALESCE(NULLIF(ul.requested_model, ''), ul.model) AS model,
+           EXTRACT(HOUR FROM ul.created_at AT TIME ZONE $2)::int AS hour,
+           ul.billing_type,
+           COALESCE(SUM(ul.input_tokens), 0)::float8 AS input_tokens,
+           COALESCE(SUM(ul.output_tokens), 0)::float8 AS output_tokens,
+           COALESCE(SUM(ul.cache_creation_tokens), 0)::float8 AS cache_creation_tokens,
+           COALESCE(SUM(ul.cache_read_tokens), 0)::float8 AS cache_read_tokens,
+           COALESCE(SUM(ul.total_cost), 0)::float8 AS list_amount,
+           COALESCE(SUM(ul.duration_ms) FILTER (WHERE ul.duration_ms >= 0), 0)::float8 AS duration_ms,
+           COUNT(ul.duration_ms) FILTER (WHERE ul.duration_ms >= 0)::bigint AS duration_samples,
+           COALESCE(SUM(ul.first_token_ms) FILTER (WHERE ul.first_token_ms >= 0), 0)::float8 AS first_token_ms,
+           COUNT(ul.first_token_ms) FILTER (WHERE ul.first_token_ms >= 0)::bigint AS first_token_samples
     FROM usage_logs ul
     CROSS JOIN b
     LEFT JOIN groups g ON g.id = ul.group_id
     LEFT JOIN users u ON u.id = ul.user_id
     WHERE ul.created_at >= b.s AND ul.created_at < b.e
-    GROUP BY ul.group_id, g.name, ul.user_id, u.username, u.email`;
+    GROUP BY ul.group_id, g.name, ul.user_id, u.username, u.email,
+             COALESCE(NULLIF(ul.requested_model, ''), ul.model),
+             EXTRACT(HOUR FROM ul.created_at AT TIME ZONE $2), ul.billing_type`;
 
   const result = await queryDownstreamDb<RawRow>(text, [input.day, input.timeZone]);
   if (!result.ok) return result;
@@ -84,6 +112,22 @@ export async function fetchDownstreamDay(input: DownstreamQueryInput): Promise<D
       userName: row.user_name || '',
       downstream: toNumber(row.downstream) ?? 0,
       requests: toNumber(row.requests) ?? 0,
+      usage: {
+        model: row.model || '(unknown)',
+        hour: toNumber(row.hour) ?? 0,
+        billingType: toNumber(row.billing_type) ?? -1,
+        metrics: {
+          inputTokens: toNumber(row.input_tokens) ?? 0,
+          outputTokens: toNumber(row.output_tokens) ?? 0,
+          cacheCreationTokens: toNumber(row.cache_creation_tokens) ?? 0,
+          cacheReadTokens: toNumber(row.cache_read_tokens) ?? 0,
+          listAmount: toNumber(row.list_amount) ?? 0,
+          durationMs: toNumber(row.duration_ms) ?? 0,
+          durationSamples: toNumber(row.duration_samples) ?? 0,
+          firstTokenMs: toNumber(row.first_token_ms) ?? 0,
+          firstTokenSamples: toNumber(row.first_token_samples) ?? 0,
+        },
+      },
     })),
   };
 }
@@ -120,8 +164,7 @@ export async function fetchDimensions(search: string): Promise<DimensionsResult>
     `SELECT id, name, platform, status
        FROM groups
       WHERE deleted_at IS NULL
-      ORDER BY id
-      LIMIT ${DIMENSION_LIMIT}`,
+      ORDER BY id`,
   );
   if (!groups.ok) return groups;
 

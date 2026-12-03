@@ -57,6 +57,15 @@ afterEach(() => {
 });
 
 describe('scope drawer', () => {
+  it('finds a group by its numeric ID', async () => {
+    await mount();
+    await open();
+    const input = renderer!.root.findByProps({ 'aria-label': '搜索分组' });
+    await act(async () => input.props.onChange({ target: { value: '9' } }));
+    expect(body()).toContain('idle');
+    expect(checkbox('mine 选择归属分组')).toBeUndefined();
+    expect(body()).toContain('1 / 3');
+  });
   it('shows the committed count on the trigger', async () => {
     await mount([7, 8]);
     expect(body()).toBe('选择分组2 已选');

@@ -73,6 +73,7 @@ export default function ScopeDrawer({
     const filtered = needle
       ? options.filter((option) => (
         option.label.toLowerCase().includes(needle) || (option.meta || '').toLowerCase().includes(needle)
+          || String(option.id).includes(needle)
       ))
       : options;
     return [...filtered].sort((left, right) => {

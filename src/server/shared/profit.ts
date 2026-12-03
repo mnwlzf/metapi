@@ -48,6 +48,7 @@ export type ProfitUpstream = {
 export type ProfitDownstreamStatus = 'ok' | 'unconfigured' | 'error';
 
 export type ProfitDownstream = {
+  status?: ProfitDownstreamStatus;
   /**
    * Spend inside the selected groups, minus the excluded users. `null` when the
    * database is unreachable or no group has been declared as ours yet — in that
@@ -158,6 +159,61 @@ export type ProfitOverview = {
     exclusions: ProfitExclusion[];
     excludedGroupIds: number[];
   };
+  /** Absent on archives captured before usage dimensions were collected. */
+  analytics?: ProfitAnalytics | null;
+};
+
+export type ProfitUsageMetrics = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationTokens: number;
+  cacheReadTokens: number;
+  listAmount: number;
+  durationMs: number;
+  durationSamples: number;
+  firstTokenMs: number;
+  firstTokenSamples: number;
+};
+
+export type ProfitUsageDimension = {
+  model: string;
+  hour: number;
+  /** Sub2API: 0 = wallet, 1 = subscription; other values stay unknown. */
+  billingType: number;
+  metrics: ProfitUsageMetrics;
+};
+
+/** Complete downstream grain, retained independently of accounting rules. */
+export type ProfitUsageGrain = {
+  groupId: number | null;
+  groupName: string;
+  userId: number;
+  userName: string;
+  downstream: number;
+  requests: number;
+  usage?: ProfitUsageDimension;
+};
+
+export type ProfitUsageAggregate = ProfitUsageMetrics & {
+  downstream: number;
+  revenue: number;
+  requests: number;
+  includedRequests: number;
+  balanceAmount: number;
+  subscriptionAmount: number;
+  otherBillingAmount: number;
+};
+
+export type ProfitAnalytics = {
+  totals: ProfitUsageAggregate;
+  models: Array<ProfitUsageAggregate & { model: string; users: number }>;
+  groups: Array<ProfitUsageAggregate & { groupId: number; users: number; models: number }>;
+  hours: Array<ProfitUsageAggregate & { hour: number }>;
+  users: Array<ProfitUsageAggregate & { userId: number; userName: string; groups: number }>;
+  activeUsers: number;
+  includedUsers: number;
+  topFiveUserShare: number | null;
+  topModelShare: number | null;
 };
 
 /** One platform connection: a single sub2api database. */
