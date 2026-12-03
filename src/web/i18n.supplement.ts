@@ -2477,4 +2477,12 @@ export const zhToEnSupplemental: Record<string, string> = {
   '该用户已在排除名单中': 'That user is already excluded',
   '该分组已不在平台目录中，仍可继续配置或清空已有的排除记录。': 'This group is no longer in the platform catalog; its saved exclusions can still be edited or cleared.',
   '不计入': 'Excluded',
+  // Group workspace and usage analysis (added with the group ownership redesign).
+  '整组排除': 'Whole group excluded',
+  '已整组排除': 'Whole group excluded',
+  '按原始消费': 'By gross spend',
+  '原始消费': 'Gross spend',
+  '匹配': 'Match',
+  '分析维度': 'Analysis dimension',
+  '计费构成': 'Billing composition',
 };

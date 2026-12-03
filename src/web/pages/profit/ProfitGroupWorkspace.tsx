@@ -97,8 +97,8 @@ export default function ProfitGroupWorkspace({
       <input className="input" type="search" value={search} placeholder={tr('搜索分组名称、ID 或平台')}
         aria-label={tr('搜索分组')} onChange={(event) => setSearch(event.target.value)} />
       <select className="input" aria-label={tr('分组显示范围')} value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>
-        {([['all', '全部分组'], ['owned', '已归属'], ['unowned', '未归属'], ['excluded', '整组排除'], ['quiet', '无请求']] as const)
-          .map(([value, label]) => <option key={value} value={value}>{tr(label)} ({counts[value]})</option>)}
+        {([['all', () => tr('全部分组')], ['owned', () => tr('已归属')], ['unowned', () => tr('未归属')], ['excluded', () => tr('整组排除')], ['quiet', () => tr('无请求')]] as const)
+          .map(([value, label]) => <option key={value} value={value}>{label()} ({counts[value]})</option>)}
       </select>
       <select className="input" aria-label={tr('分组排序')} value={sort} onChange={(event) => setSort(event.target.value)}>
         <option value="revenue">{tr('按计入金额')}</option><option value="downstream">{tr('按原始消费')}</option>

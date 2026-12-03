@@ -45,13 +45,13 @@ export default function ProfitUsageAnalysis({ data, isMobile }: { data: ProfitOv
   const rows = ranked.slice((current - 1) * 10, current * 10);
   const maxHour = Math.max(1, ...analytics.hours.map((row) => row[hourMetric]));
   const peak = analytics.hours.reduce((best, row) => row.requests > best.requests ? row : best, analytics.hours[0]);
-  const labels: Array<[View, string]> = [['models', '模型贡献'], ['users', '用户贡献'], ['resources', '资源与计费']];
+  const labels: Array<[View, () => string]> = [['models', () => tr('模型贡献')], ['users', () => tr('用户贡献')], ['resources', () => tr('资源与计费')]];
 
   return <section className="card profit-section pa-section" aria-label={tr('用量与贡献分析')}>
     <header className="pa-heading"><div><h3>{tr('用量与贡献分析')}</h3>
       <p>{tr('用量覆盖归属组内全部请求；计入金额遵循整组与用户排除规则。')}</p></div>
       <div className="profit-segmented" role="group" aria-label={tr('分析维度')}>
-        {labels.map(([value, label]) => <button key={value} aria-pressed={view === value} onClick={() => { setView(value); setSearch(''); }}>{tr(label)}</button>)}
+        {labels.map(([value, label]) => <button key={value} aria-pressed={view === value} onClick={() => { setView(value); setSearch(''); }}>{label()}</button>)}
       </div>
     </header>
     <div className="pa-kpis">
