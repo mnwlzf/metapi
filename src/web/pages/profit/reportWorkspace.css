@@ -1,0 +1,48 @@
+.pr-navigation { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); border-bottom: 1px solid var(--color-border); gap: 8px; }
+.pr-navigation button { padding: 15px 16px; text-align: left; border: 0; border-bottom: 3px solid transparent; background: transparent; cursor: pointer; color: var(--color-text-secondary); }
+.pr-navigation button strong { display: block; font-size: 14px; }
+.pr-navigation button small { display: block; margin-top: 6px; font-size: 11px; }
+.pr-navigation button[aria-selected='true'] { color: var(--color-primary); border-bottom-color: var(--color-primary); background: var(--color-bg-inset); border-radius: 8px 8px 0 0; }
+.pr-navigation button:hover { background: var(--color-bg-inset); }
+.pr-report-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-block: 8px; flex-wrap: wrap; }
+.pr-report-status { display: flex; gap: 12px; align-items: center; }
+.pr-report-status small { color: var(--color-text-secondary); }
+.pr-settings-intro, .pr-frozen { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 20px 22px; }
+.pr-settings-intro h3 { margin: 0 0 8px; }
+.pr-settings-intro p, .pr-frozen p { color: var(--color-text-secondary); font-size: 12px; line-height: 1.8; margin: 4px 0 0; }
+.pr-settings-intro > a, .pr-frozen > button { flex-shrink: 0; }
+.pr-frozen { border: 1px solid var(--color-border); border-left: 3px solid var(--color-success); border-radius: 12px; background: var(--color-bg-inset); }
+.pr-frozen strong { color: var(--color-success); }
+.pr-confirm > summary, .pr-rules > summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 18px 22px; cursor: pointer; }
+.pr-confirm summary small { display: block; color: var(--color-text-secondary); margin-top: 7px; font-size: 12px; }
+.pr-confirm-body, .pr-rules > div { padding: 0 22px 20px; border-top: 1px solid var(--color-border-light); }
+.pr-review { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; padding: 16px; border-radius: 8px; background: var(--color-bg-inset); }
+.pr-review dt { color: var(--color-text-secondary); font-size: 12px; }
+.pr-review dd { margin: 8px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pr-note-label { display: grid; gap: 8px; font-size: 12px; margin-top: 16px; }
+.pr-note-label textarea { resize: vertical; width: 100%; }
+.pr-confirm-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
+.pr-confirm-footer label { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.pr-rules summary > span { font-size: 12px; color: var(--color-text-secondary); }
+.pr-rules > div { font-size: 12px; overflow-wrap: anywhere; line-height: 1.8; }
+.pr-cell-sub { display: block; font-size: 11px; color: var(--color-text-secondary); margin-top: 5px; max-width: 360px; }
+.pr-note { overflow-wrap: anywhere; white-space: pre-wrap; }
+.pr-search { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 22px 16px; }
+.pr-search input { width: min(360px,75%); }
+.pr-search span { color: var(--color-text-secondary); font-size: 12px; }
+.pr-history .profit-section-header label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.pr-history .profit-section-header input { width: auto; }
+@media(max-width:768px) {
+  .pr-navigation { display: flex; overflow-x: auto; gap: 0; }
+  .pr-navigation button { flex: 0 0 auto; padding: 12px 15px; }
+  .pr-navigation button small { display: none; }
+  .pr-report-toolbar .profit-segmented { max-width: 100%; flex-wrap: wrap; }
+  .pr-report-status { width: 100%; justify-content: space-between; }
+  .pr-settings-intro, .pr-frozen { padding: 16px; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+  .pr-confirm > summary, .pr-rules > summary { padding: 16px; }
+  .pr-confirm-body, .pr-rules > div { padding: 0 16px 16px; }
+  .pr-review { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pr-confirm-footer { flex-wrap: wrap; }
+  .pr-confirm-footer > button { width: 100%; }
+  .pr-search { padding-inline: 16px; }
+}

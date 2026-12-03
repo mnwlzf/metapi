@@ -693,6 +693,12 @@ export const api = {
     }
     return request(`/api/profit/overview?${params.toString()}`) as Promise<ProfitOverview>;
   },
+  getProfitArchives: (page = 1, month = '') => request<{
+    items: import('../server/shared/profit.js').ProfitArchiveSummary[]; total: number; page: number; pageSize: number;
+  }>(`/api/profit/archives${buildQueryString({ page, month })}`),
+  getProfitArchive: (day: string) => request<ProfitOverview>(`/api/profit/archives/${encodeURIComponent(day)}`),
+  archiveProfitReport: (input: { day: string; revision: string; groupIds: number[]; exclusions: ProfitExclusion[]; note: string }) =>
+    request<ProfitOverview>('/api/profit/archives', { method: 'POST', body: JSON.stringify(input) }),
   getProfitDimensions: (search = '') => {
     const params = new URLSearchParams();
     if (search) params.set('search', search);

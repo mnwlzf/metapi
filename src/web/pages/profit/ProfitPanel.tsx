@@ -4,13 +4,16 @@ import { api } from '../../api.js';
 import { useIsMobile } from '../../components/useIsMobile.js';
 import { tr } from '../../i18n.js';
 import type { ProfitExclusion, ProfitGroupOption, ProfitNotice, ProfitOverview } from '../../../server/shared/profit.js';
-import ScopeDrawer, { type ScopeOption } from './ScopeDrawer.js';
 import ProfitSummary, { ProfitSiteTable } from './ProfitSummary.js';
 import { ProfitUsersByGroup } from './ProfitBreakdown.js';
 import ProfitGroupWorkspace from './ProfitGroupWorkspace.js';
 import ProfitUsageAnalysis from './ProfitUsageAnalysis.js';
 import { mergeProfitGroups } from './profitGroups.js';
 import ProfitConnectionSettings from './ProfitConnectionSettings.js';
+import ProfitArchiveActions from './ProfitArchiveActions.js';
+import ProfitArchiveHistory from './ProfitArchiveHistory.js';
+import ProfitReportBreakdown from './ProfitReportBreakdown.js';
+import './reportWorkspace.css';
 import {
   dayInZone,
   joinIds,
@@ -22,23 +25,15 @@ import {
 } from './profitModel.js';
 import './profit.css';
 
-type View = 'overview' | 'connection';
+type View = 'overview' | 'analysis' | 'settings' | 'archives' | 'connection';
+const VIEWS: Array<[View, () => string, () => string]> = [
+  ['overview', () => tr('盈亏日报'), () => tr('核对每日收支')], ['analysis', () => tr('用量分析'), () => tr('模型、分组与用户')],
+  ['settings', () => tr('核算设置'), () => tr('归属与排除规则')], ['archives', () => tr('历史归档'), () => tr('长期查询与回溯')],
+  ['connection', () => tr('数据连接'), () => tr('下游数据库')],
+];
+const LEGACY_TABS: Record<string, View> = { today: 'overview', settled: 'overview', groups: 'settings', users: 'settings' };
 
-const LEGACY_TABS: Record<string, string> = {
-  today: 'overview', settled: 'overview', groups: 'overview', users: 'overview', connection: 'connection',
-};
-
-/**
- * The profit workspace.
- *
- * Two views instead of five tabs: the money question and the connection that feeds
- * it. Everything about a day — margin, upstream sites, group ownership, per-user
- * exclusions — belongs on one screen, so it is one scroll rather than four tabs that
- * hide each other.
- *
- * The claimed groups are not a filter: they define which of the shared platform's
- * groups are ours, so they stay visible as chips and are persisted.
- */
+/** Separate report review from standing accounting changes and connection setup. */
 export default function ProfitPanel() {
   const isMobile = useIsMobile();
   const [params, setParams] = useSearchParams();
@@ -57,7 +52,7 @@ export default function ProfitPanel() {
   const scopeBootstrapped = useRef(false);
 
   const rawView = params.get('view') ?? params.get('tab') ?? '';
-  const view: View = (LEGACY_TABS[rawView] as View) ?? (rawView === 'connection' ? 'connection' : 'overview');
+  const view: View = LEGACY_TABS[rawView] ?? (VIEWS.some(([id]) => id === rawView) ? rawView as View : 'overview');
   const day = params.get('day') || '';
   const groupIds = useMemo(() => parseIds(params.get('groupIds')), [params]);
   const exclusions = useMemo(() => parsePairs(params.get('excludePairs')), [params]);
@@ -126,9 +121,9 @@ export default function ProfitPanel() {
   }, [day, groupIds, exclusions]);
 
   useEffect(() => {
-    if (!scopeReady) return;
+    if (!scopeReady || view === 'archives' || view === 'connection') return;
     void load();
-  }, [scopeReady, load]);
+  }, [scopeReady, load, view]);
 
   const loadCatalog = useCallback(async () => {
     setCatalogStatus('loading');
@@ -142,7 +137,7 @@ export default function ProfitPanel() {
     }
   }, []);
   useEffect(() => {
-    if (view !== 'connection') void loadCatalog();
+    if (view === 'settings') void loadCatalog();
   }, [view, loadCatalog]);
 
   const persistScope = useCallback((next: { groupIds: number[]; exclusions: ProfitExclusion[] }) => {
@@ -171,25 +166,21 @@ export default function ProfitPanel() {
 
   /** Exclusions are per pair: the same account can be mine in one group only. */
   const togglePairExclusion = useCallback((groupId: number, userId: number) => {
+    if (scopeReadFailed) return;
     const exists = exclusions.some((pair) => pair.groupId === groupId && pair.userId === userId);
     setExclusions(exists
       ? exclusions.filter((pair) => !(pair.groupId === groupId && pair.userId === userId))
       : [...exclusions, { groupId, userId }]);
-  }, [exclusions, setExclusions]);
+  }, [exclusions, setExclusions, scopeReadFailed]);
 
   const workspaceGroups = useMemo(() => mergeProfitGroups(groups, data?.groups ?? [], groupIds,
     data?.filters.excludedGroupIds ?? []), [groups, data, groupIds]);
-  const groupOptions: ScopeOption[] = useMemo(() => workspaceGroups.filter((row) => row.groupId > 0).map((row) => ({
-    id: row.groupId, label: row.groupName, meta: row.platform ?? undefined,
-    amount: data?.downstream.configured && !data.downstream.detail ? row.downstream : null,
-  })), [workspaceGroups, data]);
-
-  const labelFor = (id: number) => groupOptions.find((option) => option.id === id)?.label ?? `#${id}`;
-
   const today = data ? dayInZone(data.timeZone) : '';
   const latestSettledDay = today ? shiftDay(today, -1) : '';
   const configured = data?.downstream.configured ?? false;
-  const scoped = groupIds.length > 0;
+  const reportVisible = view === 'overview' || view === 'analysis';
+  const frozen = !!data?.archive;
+  const reportCurrent = !!data && (day ? data.day === day : data.mode === 'today');
 
   const dateControls = (
     <div className="profit-segmented" role="group" aria-label={tr('统计日期')}>
@@ -213,75 +204,6 @@ export default function ProfitPanel() {
     </div>
   );
 
-  const toolbar = (
-    <div className="profit-toolbar">
-      {dateControls}
-
-      <div className="profit-toolbar-field">
-        <span className="profit-toolbar-label">{tr('归属分组')}</span>
-        <div className="profit-filter-control">
-          {groupIds.slice(0, 4).map((id) => (
-            <button
-              key={id}
-              type="button"
-              className="profit-chip"
-              title={`${tr('移除')}${labelFor(id)}`}
-              aria-label={`${tr('移除')}${tr('分组')} ${labelFor(id)}`}
-              onClick={() => setGroupScope(groupIds.filter((item) => item !== id))}
-            >
-              <span>{labelFor(id)}</span>
-              <span aria-hidden="true">×</span>
-            </button>
-          ))}
-          {groupIds.length > 4 && (
-            <span className="profit-chip-more" aria-label={`${groupIds.length - 4} ${tr('更多')}${tr('分组')}`}>
-              +{groupIds.length - 4}
-            </span>
-          )}
-          <ScopeDrawer
-            title={tr('选择归属分组')}
-            triggerLabel={tr('选择分组')}
-            options={groupOptions}
-            selected={groupIds}
-            onConfirm={setGroupScope}
-            emptyText={configured ? tr('该平台暂无分组') : tr('未配置下游数据库，暂无分组')}
-            searchPlaceholder={tr('搜索分组')}
-            isMobile={isMobile}
-            placeholder={configured ? tr('未选择') : tr('未连接')}
-          />
-        </div>
-      </div>
-
-      {exclusions.length > 0 && (
-        <div className="profit-toolbar-field">
-          <span className="profit-toolbar-label">{tr('用户排除')}</span>
-          <div className="profit-filter-control">
-            <span className="profit-chip-more">{exclusions.length} {tr('组内用户')}</span>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setExclusions([])}>
-              {tr('恢复全部')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {(data?.filters.excludedGroupIds?.length ?? 0) > 0 && (
-        <Link className="profit-chip" to="/profit/exclusions">
-          {tr('整组排除')} {data!.filters.excludedGroupIds.length} {tr('个分组')}
-        </Link>
-      )}
-
-      {(scoped || exclusions.length > 0) && (
-        <button
-          type="button"
-          className="btn btn-ghost profit-toolbar-reset"
-          onClick={() => { merge({ groupIds: [], excludePairs: [] }); persistScope({ groupIds: [], exclusions: [] }); }}
-        >
-          {tr('清除归属与用户筛选')}
-        </button>
-      )}
-    </div>
-  );
-
   return (
     <div className="profit-workspace">
       <header className="profit-header">
@@ -294,104 +216,75 @@ export default function ProfitPanel() {
           </p>
         </div>
         <div className="profit-header-actions">
-          <div className="profit-views" role="tablist" aria-label={tr('盈亏分析功能区')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'overview'}
-              onClick={() => merge({ view: 'overview' })}
-            >
-              {tr('盈亏')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={view === 'connection'}
-              onClick={() => merge({ view: 'connection' })}
-            >
-              {tr('数据连接')}
-            </button>
-          </div>
-          <Link className="btn btn-ghost" to="/profit/exclusions">{tr('排除配置')}</Link>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={loading}
-            onClick={() => void load()}
-          >
-            {loading ? tr('读取中…') : tr('刷新')}
-          </button>
+          {reportVisible && <button type="button" className="btn btn-ghost" disabled={loading}
+            onClick={() => void load()}>{loading ? tr('读取中…') : tr('刷新日报')}</button>}
         </div>
       </header>
 
-      {view === 'overview' && toolbar}
+      <nav className="pr-navigation" role="tablist" aria-label={tr('盈亏分析功能区')}>
+        {VIEWS.map(([id, title, hint]) => <button key={id} role="tab" aria-selected={view === id}
+          onClick={() => merge({ view: id })}><strong>{title()}</strong><small>{hint()}</small></button>)}
+      </nav>
+      {reportVisible && <div className="pr-report-toolbar">
+        {dateControls}<div className="pr-report-status"><span className={`profit-badge ${frozen ? 'is-success' : 'is-muted'}`}>
+          {loading ? tr('读取中…') : frozen ? tr('已归档') : day ? tr('待确认归档') : tr('今日动态数据')}</span>
+          <small>{data?.timeZone} · USD</small></div>
+      </div>}
+      {view === 'archives' && <ProfitArchiveHistory isMobile={isMobile} onOpen={(archiveDay) => merge({ view: 'overview', day: archiveDay })} />}
+      {view === 'connection' && <ProfitConnectionSettings onChanged={() => void load()} />}
 
-      {error && (
+      {(reportVisible || view === 'settings') && error && (
         <div role="alert" className="profit-notice is-error">
           {error}
           <button type="button" className="btn btn-ghost" onClick={() => void load()}>{tr('重试')}</button>
         </div>
       )}
-      {scopeError && <div role="alert" className="profit-notice is-error">{scopeError}
+      {view === 'settings' && scopeError && <div role="alert" className="profit-notice is-error">{scopeError}
         {!scopeReadFailed && <button type="button" className="btn btn-ghost" disabled={scopeSaving}
           onClick={() => persistScope({ groupIds, exclusions })}>{tr('重新保存规则')}</button>}
       </div>}
 
-      {data && <Notices notices={data.notices} />}
-
-      {!data && !error && <div className="card profit-empty">{tr('正在读取盈亏数据…')}</div>}
-
-      {data && view === 'connection' && <ProfitConnectionSettings onChanged={() => void load()} />}
-
-      {data && view === 'overview' && (
-        <>
+      {reportVisible && data && !loading && reportCurrent && <Notices
+        notices={data.archive ? data.notices.filter((notice) => notice.code !== 'profit-archived') : data.notices} />}
+      {reportVisible && loading && <div role="status" className="card profit-empty">{tr('正在读取日报…')}</div>}
+      {data && reportVisible && !loading && !error && reportCurrent && <>
+        <ProfitArchiveActions key={`${data.day}:${data.archive?.archivedAt ?? 'draft'}`} data={data}
+          disabled={scopeSaving || !!scopeError} onArchived={setData} />
+        {view === 'overview' ? <>
           <ProfitSummary data={data} />
-
-          <ProfitGroupWorkspace groups={workspaceGroups} selected={groupIds} total={data.downstream.amount}
-            isMobile={isMobile} saving={scopeSaving || scopeReadFailed} usageAvailable={data.downstream.configured && data.downstream.status !== 'error' && !data.downstream.detail}
-            activity={data.analytics?.groups}
-            catalogStatus={catalogStatus} onRetryCatalog={() => void loadCatalog()} onChange={setGroupScope} />
-
-          <ProfitUsageAnalysis data={data} isMobile={isMobile} />
-
-          <section className="card profit-section">
-            <div className="profit-section-header">
-              <div>
-                <h3>{tr('下游用户')}</h3>
-                <p>{tr('归属分组内默认全部计入；取消勾选可排除该用户在本组的收入。整组排除的分组需在排除配置中恢复。')}</p>
-              </div>
-              <span className="profit-total-chip">
-                {tr('合计')} {money(data.downstream.amount)}
-                {data.downstream.excludedByUser > 0 && ` · ${tr('已排除指定用户')} ${money(data.downstream.excludedByUser)}`}
-              </span>
-            </div>
-            <ProfitUsersByGroup
-              users={data.users}
-              total={data.downstream.amount}
-              isMobile={isMobile}
-              onToggleUser={togglePairExclusion}
-            />
-          </section>
-
-          <details className="card profit-section profit-section-collapsible">
-            <summary>
-              <h3>{tr('上游站点明细')}</h3>
-              <span className="profit-muted">
-                {data.upstream.sites.length} {tr('个站点')} · {money(data.upstream.amount)}
-              </span>
-            </summary>
-            <ProfitSiteTable data={data} />
+          <ProfitReportBreakdown data={data} isMobile={isMobile} />
+          <section className="card profit-section"><header className="profit-section-header"><div>
+            <h3>{tr('上游成本明细')}</h3><p>{tr('上游成本覆盖本站全部消耗，独立于下游排除规则。')}</p>
+          </div><span className="profit-total-chip">{money(data.upstream.amount)}</span></header><ProfitSiteTable data={data} /></section>
+          <details className="card pr-rules"><summary>{tr('本日报表的核算规则')}
+            <span>{data.filters.groupIds.length} {tr('个归属分组')} · {frozen ? tr('归档时固定') : tr('当前规则')}</span></summary>
+            <div><p>{tr('归属分组 ID')}：{data.filters.groupIds.join('、') || '—'}</p>
+              <p>{tr('整组排除 ID')}：{data.filters.excludedGroupIds.join('、') || '—'}</p>
+              <p>{tr('组内用户排除（分组 : 用户）')}：{data.filters.exclusions.map((pair) => `${pair.groupId}:${pair.userId}`).join('、') || '—'}</p>
+              {!frozen && <button className="btn btn-ghost" onClick={() => merge({ view: 'settings' })}>{tr('管理核算规则')}</button>}</div>
           </details>
-
-          <footer className="profit-footer">
-            <span>
-              {tr('下游连接')} {configured ? tr('已配置') : tr('未配置')}
-              {scoped ? ` · ${groupIds.length} ${tr('个归属分组')}` : ` · ${tr('未选择归属分组')}`}
-            </span>
-            <span>{tr('按下游消费核算，非现金实收；充值与赠送余额的消费尚未拆分。')}</span>
-          </footer>
-        </>
-      )}
+        </> : <ProfitUsageAnalysis data={data} isMobile={isMobile} />}
+        <footer className="profit-footer"><span>{data.day} · {data.timeZone}</span>
+          <span>{tr('按下游消费核算，非现金实收；充值与赠送余额的消费尚未拆分。')}</span></footer>
+      </>}
+      {view === 'settings' && <>
+        <section className="card pr-settings-intro"><div><h3>{tr('核算规则')}</h3>
+          <p>{tr('管理属于你的下游分组、免费内部分组和指定用户。修改仅影响未归档日报，已归档日期保持原样。')}</p></div>
+          <Link className="btn btn-primary" to="/profit/exclusions">{tr('整组与用户排除配置')}</Link></section>
+        {frozen ? <div className="profit-notice is-info">{tr('当前选择的是已归档日期。核算设置请使用今日用量作为参考。')}
+          <button className="btn btn-ghost" onClick={() => merge({ day: '' })}>{tr('切换今日以管理规则')}</button></div>
+          : data && <>
+            <div className="pr-report-toolbar">{dateControls}<span className="profit-muted">{data.day} · {tr('规则适用于所有未归档日期')}</span></div>
+            <ProfitGroupWorkspace groups={workspaceGroups} selected={groupIds} total={data.downstream.amount}
+              isMobile={isMobile} saving={scopeSaving || scopeReadFailed || loading || !!error} usageAvailable={configured && data.downstream.status !== 'error' && !data.downstream.detail}
+              activity={data.analytics?.groups} catalogStatus={catalogStatus} onRetryCatalog={() => void loadCatalog()} onChange={setGroupScope} />
+            <section className="card profit-section"><header className="profit-section-header"><div><h3>{tr('组内用户计入规则')}</h3>
+              <p>{tr('取消勾选，仅排除该用户在本组的消费；整组排除请通过排除配置管理。此处以当前所选日期的用户为参考。')}</p></div>
+              <span className="profit-total-chip">{scopeSaving ? tr('保存中…') : tr('修改自动保存')}</span></header>
+              <ProfitUsersByGroup users={data.users} total={data.downstream.amount} isMobile={isMobile}
+                readOnly={scopeReadFailed || loading || !!error} onToggleUser={togglePairExclusion} /></section>
+          </>}
+      </>}
     </div>
   );
 }
@@ -419,7 +312,7 @@ function noticeText(code: ProfitNotice['code']): string {
     case 'upstream-in-day': return tr('今日上游仍在增长，毛利为区间估算。');
     case 'upstream-partial-coverage': return tr('部分站点的上游数据在日终前采集，金额可能偏低。');
     case 'upstream-unsupported-platform': return tr('部分站点不支持消费采集，未计入上游金额。');
-    case 'profit-archived': return tr('该日已使用本地归档数据（下游平台可能已清理日志），明细仍可查看。');
+    case 'profit-archived': return tr('原始用量来自本地历史记录；手动归档前仍按当前核算规则计算。');
     default: return tr('没有可统计的站点。');
   }
 }

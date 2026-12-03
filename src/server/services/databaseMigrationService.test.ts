@@ -21,6 +21,7 @@ function deleteContractColumn(contract: SchemaContract, tableName: string, colum
 function createDbSchemaMock() {
   return {
     settings: { __table: 'settings' },
+    profitReportArchives: { __table: 'profitReportArchives' },
     sites: { __table: 'sites' },
     siteApiEndpoints: { __table: 'siteApiEndpoints' },
     siteAnnouncements: { __table: 'siteAnnouncements' },
@@ -436,6 +437,22 @@ describe('databaseMigrationService', () => {
     expect(downstreamKeyStatement?.values[downstreamKeyStatement.columns.indexOf('site_weight_multipliers')]).toBe('{"1":1.5}');
     expect(downstreamKeyStatement?.values[downstreamKeyStatement.columns.indexOf('allowed_site_ids')]).toBe('[1]');
     expect(downstreamKeyStatement?.values[downstreamKeyStatement.columns.indexOf('allowed_credential_refs')]).toBe('[{"kind":"default_api_key","siteId":1,"accountId":2}]');
+  });
+
+  it('includes permanent profit archives in cross-dialect migration data', () => {
+    const statements = __databaseMigrationServiceTestUtils.buildStatements({
+      version: 'test', timestamp: Date.now(),
+      accounts: { sites: [], siteApiEndpoints: [], siteAnnouncements: [], siteDisabledModels: [], accounts: [],
+        accountTokens: [], checkinLogs: [], modelAvailability: [], tokenModelAvailability: [], tokenRoutes: [],
+        routeChannels: [], routeGroupSources: [], proxyLogs: [], proxyVideoTasks: [], proxyFiles: [], downstreamApiKeys: [], events: [] },
+      preferences: { settings: [], profitReportArchives: [{ day: '2026-12-01', version: 1, timeZone: 'Asia/Shanghai',
+        archivedAt: '2026-12-02T00:00:00Z', note: '', revenue: 12, upstream: 5, profit: 7, payload: '{"frozen":true}', digest: 'abc' }] },
+    });
+    expect(statements.find((statement) => statement.table === 'profit_report_archives')).toMatchObject({
+      columns: ['day', 'version', 'time_zone', 'archived_at', 'note', 'revenue', 'upstream', 'profit', 'payload', 'digest'],
+      values: ['2026-12-01', 1, 'Asia/Shanghai', '2026-12-02T00:00:00Z', '', 12, 5, 7, '{"frozen":true}', 'abc'],
+    });
+    expect(statements.filter((statement) => statement.table === 'profit_report_archives')).toHaveLength(1);
   });
 
   it('uses schema logical types to serialize JSON columns instead of String(value)', () => {

@@ -3,6 +3,8 @@ import { createRateLimitGuard } from '../../middleware/requestRateLimit.js';
 import { fetchDimensions } from '../../services/downstreamUsageService.js';
 import { readExclusionWorkspace } from '../../services/profitExclusionService.js';
 import { getProfitOverview } from '../../services/profitService.js';
+import { archiveProfitReport, ProfitArchiveError } from '../../services/profitReportArchiveService.js';
+import { listProfitReportArchives, readProfitReportArchive } from '../../services/profitReportArchiveStore.js';
 import { readProfitScope, saveProfitExclusions, saveProfitScope } from '../../services/profitScopeStore.js';
 import {
   clearDbConfig,
@@ -57,6 +59,23 @@ function parseExclusions(value: unknown): { groupId: number; userId: number }[] 
 
 export async function profitRoutes(app: FastifyInstance) {
   const mutationGuard = createRateLimitGuard({ bucket: 'profit-mutations', max: 20, windowMs: 60_000 });
+
+  app.get('/api/profit/archives', async (request) => {
+    const query = request.query as Record<string, unknown>;
+    return listProfitReportArchives({ page: Number(query.page), month: typeof query.month === 'string' ? query.month : undefined });
+  });
+  app.get<{ Params: { day: string } }>('/api/profit/archives/:day', async (request, reply) => {
+    const report = await readProfitReportArchive(request.params.day);
+    if (!report) return reply.code(404).send({ message: '未找到该日归档。' });
+    return report;
+  });
+  app.post('/api/profit/archives', { preHandler: [mutationGuard] }, async (request, reply) => {
+    try { return await archiveProfitReport(request.body); }
+    catch (error) {
+      return reply.code(error instanceof ProfitArchiveError ? error.statusCode : 500)
+        .send({ message: error instanceof Error ? error.message : '归档失败。' });
+    }
+  });
 
   app.get('/api/profit/overview', async (request, reply) => {
     const query = request.query as Record<string, unknown>;

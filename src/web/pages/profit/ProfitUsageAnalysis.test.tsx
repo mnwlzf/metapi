@@ -10,7 +10,7 @@ const analytics = buildProfitAnalytics([{
   usage: { model: 'model-a', hour: 9, billingType: 0, metrics: { inputTokens: 100, outputTokens: 50,
     cacheReadTokens: 100, cacheCreationTokens: 0, listAmount: 20, durationMs: 2000, durationSamples: 1, firstTokenMs: 0, firstTokenSamples: 0 } },
 }], [7], [], []);
-const overview = { day: '2026-12-02', timeZone: 'Asia/Shanghai', filters: { groupIds: [7] }, downstream: { source: 'live' }, analytics } as ProfitOverview;
+const overview = { day: '2026-12-02', timeZone: 'Asia/Shanghai', groups: [{ groupId: 7, groupName: 'mine' }], filters: { groupIds: [7] }, downstream: { source: 'live' }, analytics } as ProfitOverview;
 let renderer: ReactTestRenderer | null = null;
 function mount(mobile: boolean, data = overview) { act(() => { renderer = create(<ProfitUsageAnalysis data={data} isMobile={mobile} />); }); }
 function button(label: string) { return renderer!.root.findAllByType('button').find((node) => text(node) === label)!; }
@@ -22,6 +22,8 @@ describe('profit usage analysis', () => {
     expect(text(renderer!.root)).toContain('model-a');
     expect(text(renderer!.root)).toContain('50.0%');
     expect(renderer!.root.findAllByProps({ className: 'pa-hour-column' })).toHaveLength(24);
+    act(() => button('分组贡献').props.onClick());
+    expect(text(renderer!.root)).toContain('mine');
     act(() => button('用户贡献').props.onClick());
     expect(text(renderer!.root)).toContain('alice');
     act(() => button('资源与计费').props.onClick());

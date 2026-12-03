@@ -4,6 +4,7 @@ import { db, schema } from '../db/index.js';
 import { requireInsertedRowId } from '../db/insertHelpers.js';
 import { upsertSetting } from '../db/upsertSetting.js';
 import { INTELLIGENCE_RETENTION_MS } from '../contracts/intelligenceProbe.js';
+import { decodeProfitArchive, insertProfitReportArchive, type ProfitArchiveRow } from './profitReportArchiveStore.js';
 import { mergeAccountExtraConfig } from './accountExtraConfig.js';
 import { PLATFORM_ALIASES, detectPlatformByUrlHint } from '../../shared/platformIdentity.js';
 import { fanoutSiteWideDisabledModels } from './siteDisabledModels.js';
@@ -155,6 +156,7 @@ interface AccountsBackupSection {
 
 interface PreferencesBackupSection {
   settings: Array<{ key: string; value: unknown }>;
+  profitReportArchives?: ProfitArchiveRow[];
 }
 
 interface BackupFullV2 {
@@ -1479,7 +1481,7 @@ async function exportPreferencesSection(): Promise<PreferencesBackupSection> {
       value: parseSettingValue(row.value),
     }));
 
-  return { settings };
+  return { settings, profitReportArchives: await db.select().from(schema.profitReportArchives).all() };
 }
 
 export async function exportBackup(type: BackupExportType): Promise<BackupV2> {
@@ -1566,7 +1568,9 @@ function coercePreferencesSection(input: unknown): PreferencesBackupSection | nu
     })
     .filter((row): row is { key: string; value: unknown } => !!row);
 
-  return { settings };
+  const profitReportArchives = Array.isArray(input.profitReportArchives) ? input.profitReportArchives as ProfitArchiveRow[] : undefined;
+  for (const row of profitReportArchives ?? []) decodeProfitArchive(row);
+  return { settings, profitReportArchives };
 }
 
 function detectAccountsSection(data: RawBackupData): AccountsBackupSection | null {
@@ -2013,6 +2017,8 @@ async function importPreferencesSection(section: PreferencesBackupSection): Prom
   const applied: Array<{ key: string; value: unknown }> = [];
 
   await db.transaction(async (tx: typeof db) => {
+    // Old backups cannot erase confirmed reports; matching days are never replaced.
+    for (const row of section.profitReportArchives ?? []) await insertProfitReportArchive(row, tx);
     for (const row of section.settings) {
       if (!isSettingValueAcceptable(row.key, row.value)) continue;
 

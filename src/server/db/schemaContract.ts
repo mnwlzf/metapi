@@ -11,6 +11,8 @@ import {
 export type { LogicalColumnType } from './schemaMetadata.js';
 
 export interface SchemaContractColumn {
+  /** SQLite's longtext affinity carries an explicit large-text storage intent. */
+  largeText?: true;
   logicalType: LogicalColumnType;
   notNull: boolean;
   defaultValue: string | null;
@@ -144,6 +146,7 @@ function readTables(sqlite: Database.Database): Record<string, SchemaContractTab
     const columns = Object.fromEntries(rows.map((row) => {
       const defaultValue = normalizeDefaultValue(row.dflt_value);
       return [row.name, {
+        ...(row.type.toLowerCase() === 'longtext' ? { largeText: true as const } : {}),
         logicalType: normalizeLogicalType(row.name, row.type, defaultValue),
         notNull: row.notnull === 1,
         defaultValue,

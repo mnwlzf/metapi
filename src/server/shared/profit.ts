@@ -142,6 +142,9 @@ export type ProfitTotals = {
 };
 
 export type ProfitOverview = {
+  /** Fingerprint of the financial values and rules reviewed before confirmation. */
+  revision?: string;
+  archive?: { archivedAt: string; note: string; version: number; digest: string };
   mode: ProfitMode;
   /** Target day in `YYYY-MM-DD`, interpreted in `timeZone`. */
   day: string;
@@ -161,6 +164,16 @@ export type ProfitOverview = {
   };
   /** Absent on archives captured before usage dimensions were collected. */
   analytics?: ProfitAnalytics | null;
+};
+
+export type ProfitArchiveSummary = {
+  day: string;
+  timeZone: string;
+  archivedAt: string;
+  note: string;
+  revenue: number;
+  upstream: number;
+  profit: number;
 };
 
 export type ProfitUsageMetrics = {

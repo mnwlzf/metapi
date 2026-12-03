@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   dbConfig: vi.fn(),
   scope: vi.fn(),
   saveScope: vi.fn(),
+  archives: vi.fn(),
+  archiveReport: vi.fn(),
   mobile: false,
 }));
 
@@ -20,6 +22,8 @@ vi.mock('../../api.js', () => ({
     getProfitDbConfig: mocks.dbConfig,
     getProfitScope: mocks.scope,
     saveProfitScope: mocks.saveScope,
+    getProfitArchives: mocks.archives,
+    archiveProfitReport: mocks.archiveReport,
     saveProfitDbConfig: vi.fn(),
     clearProfitDbConfig: vi.fn(),
     testProfitDbConfig: vi.fn(),
@@ -91,6 +95,7 @@ beforeEach(() => {
   mocks.dbConfig.mockResolvedValue({ configured: true, host: 'db', port: '5432', database: 'sub2api', user: 'metapi_ro', updatedAt: null });
   mocks.scope.mockResolvedValue({ groupIds: [], exclusions: [] });
   mocks.saveScope.mockResolvedValue({ groupIds: [], exclusions: [] });
+  mocks.archives.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
 });
 
 afterEach(() => {
@@ -110,15 +115,15 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(text).toContain('workbuddy');
   });
 
-  it('collapses five tabs into two views so the money lives on one screen', async () => {
+  it('separates report review, analysis, settings, history and connection', async () => {
     await mount();
     const views = renderer!.root.findAll((node) => node.props?.role === 'tab');
-    expect(views.map((node) => textOf(node))).toEqual(['盈亏', '数据连接']);
-    // Everything about the day is on the single overview screen.
+    expect(views.map((node) => textOf(node.findByType('strong')))).toEqual(['盈亏日报', '用量分析', '核算设置', '历史归档', '数据连接']);
     const text = bodyText();
-    expect(text).toContain('下游分组与归属');
-    expect(text).toContain('下游用户');
-    expect(text).toContain('上游站点明细');
+    expect(text).toContain('下游核算明细');
+    expect(text).not.toContain('下游分组与归属');
+    expect(text).toContain('上游成本明细');
+    expect(scopeCheckboxes()).toHaveLength(0);
   });
 
   it('lets a group be claimed from the breakdown and persists the scope', async () => {
@@ -192,22 +197,20 @@ describe('profit workspace with a shared downstream platform', () => {
     expect(renderer!.root.findAllByType('input').some((node) => node.props.value === 'metapi_ro')).toBe(true);
   });
 
-  it('does not flood the page when the scope holds many ids', async () => {
+  it('keeps large ownership controls out of daily report review', async () => {
     // A real scope can hold hundreds of users; one chip each buried the page.
-    await mount('/profit?tab=groups&groupIds=7,9,11,13,15,17,19,21');
+    await mount('/profit?groupIds=7,9,11,13,15,17,19,21');
     const chips = renderer!.root.findAllByType('button')
       .filter((node) => String(node.props.className || '').includes('profit-chip'));
-    expect(chips).toHaveLength(4);
-    expect(bodyText()).toContain('+4');
+    expect(chips).toHaveLength(0);
+    expect(scopeCheckboxes()).toHaveLength(0);
   });
 
-  it('keeps category wording out of the visible chip text', async () => {
+  it('places ownership and exclusion management in the settings view', async () => {
     await mount('/profit?tab=groups&groupIds=7');
-    const chip = renderer!.root.findAllByType('button')
-      .find((node) => String(node.props.className || '').includes('profit-chip'));
-    // The noun belongs in the accessible name, not next to every chip.
-    expect(textOf(chip!)).toBe('mine×');
-    expect(chip!.props['aria-label']).toContain('分组');
+    expect(bodyText()).toContain('整组与用户排除配置');
+    expect(bodyText()).toContain('修改仅影响未归档日报');
+    expect(scopeCheckboxes()).toHaveLength(2);
   });
 
   it('excludes a user from one group only, persisting the pair', async () => {
@@ -233,8 +236,8 @@ describe('profit workspace with a shared downstream platform', () => {
     data.users[0] = { ...data.users[0], excluded: true, excludedByGroup: true };
     data.filters.excludedGroupIds = [7];
     mocks.overview.mockResolvedValue(data);
-    await mount();
-    expect(bodyText()).toContain('已整组排除');
+    await mount('/profit?view=settings&groupIds=7');
+    expect(bodyText()).toContain('整组排除');
     const userToggles = renderer!.root.findAllByType('input')
       .filter((node) => node.props.type === 'checkbox' && node.props.disabled);
     expect(userToggles).toHaveLength(1);
@@ -257,7 +260,7 @@ describe('profit workspace with a shared downstream platform', () => {
       { groupId: 7, name: 'mine', platform: 'openai', status: 'active' },
       { groupId: 11, name: 'quiet', platform: 'anthropic', status: 'active' },
     ], users: [], truncated: false });
-    await mount();
+    await mount('/profit?view=settings&groupIds=7');
     const box = scopeCheckboxes().find((node) => node.props['aria-label'] === 'quiet 归属');
     expect(box).toBeTruthy();
     await act(async () => box!.props.onChange());
@@ -266,7 +269,7 @@ describe('profit workspace with a shared downstream platform', () => {
 
   it('makes failed scope writes visible and retries the current preview', async () => {
     mocks.saveScope.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ groupIds: [7, 9], exclusions: [] });
-    await mount();
+    await mount('/profit?view=settings&groupIds=7');
     await act(async () => scopeCheckboxes()[1].props.onChange());
     expect(bodyText()).toContain('规则未保存，当前仅为预览');
     expect(bodyText()).toContain('offline');
@@ -277,7 +280,7 @@ describe('profit workspace with a shared downstream platform', () => {
 
   it('does not overwrite standing exclusions when the initial scope cannot be read', async () => {
     mocks.scope.mockRejectedValue(new Error('offline'));
-    await mount();
+    await mount('/profit?view=settings&groupIds=7');
     expect(bodyText()).toContain('读取已保存的归属与排除规则失败');
     expect(scopeCheckboxes().every((box) => box.props.disabled)).toBe(true);
     await act(async () => scopeCheckboxes()[1].props.onChange());
@@ -290,5 +293,51 @@ describe('profit workspace with a shared downstream platform', () => {
       .find((node) => node.props['aria-label'] === '结算日期');
     expect(dateInput).toBeTruthy();
     expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({ mode: 'settled', day: '2026-12-01' }));
+  });
+
+  it('requires an explicit review acknowledgement and shows the frozen report after confirmation', async () => {
+    const report = overview({ mode: 'settled', day: '2026-12-01', revision: 'reviewed-revision' });
+    report.upstream.sites[0].status = 'settled';
+    mocks.overview.mockResolvedValue(report);
+    mocks.archiveReport.mockResolvedValue({ ...report, archive: { archivedAt: '2026-12-02T00:00:00Z', note: '', version: 1, digest: 'hash' } });
+    await mount('/profit?day=2026-12-01&groupIds=7');
+    expect(button('确认归档')!.props.disabled).toBe(true);
+    const checkbox = renderer!.root.findAllByType('input').find((input) => input.props.type === 'checkbox')!;
+    await act(async () => checkbox.props.onChange({ target: { checked: true } }));
+    expect(button('确认归档')!.props.disabled).toBe(false);
+    await act(async () => button('确认归档')!.props.onClick());
+    expect(mocks.archiveReport).toHaveBeenCalledWith({ day: report.day, groupIds: [7], exclusions: [], note: '', revision: 'reviewed-revision' });
+    expect(bodyText()).toContain('已归档 · 永久保留');
+    expect(button('导出归档')).toBeTruthy();
+    expect(button('确认归档')).toBeUndefined();
+    expect(scopeCheckboxes()).toHaveLength(0);
+  });
+
+  it('surfaces a changed-preview error without marking a day archived', async () => {
+    const report = overview({ mode: 'settled', day: '2026-12-01', revision: 'old' });
+    report.upstream.sites[0].status = 'settled';
+    mocks.overview.mockResolvedValue(report);
+    mocks.archiveReport.mockRejectedValue(new Error('数据或核算规则已变化，请刷新并重新核对后归档。'));
+    await mount('/profit?day=2026-12-01&groupIds=7');
+    const checkbox = renderer!.root.findAllByType('input').find((input) => input.props.type === 'checkbox')!;
+    await act(async () => checkbox.props.onChange({ target: { checked: true } }));
+    await act(async () => button('确认归档')!.props.onClick());
+    expect(bodyText()).toContain('请刷新并重新核对');
+    expect(button('导出归档')).toBeUndefined();
+  });
+
+  it('browses old archives without loading live usage, then opens a read-only report', async () => {
+    mocks.archives.mockResolvedValue({ items: [{ day: '2020-01-01', timeZone: 'Asia/Shanghai',
+      archivedAt: '2020-01-02T00:00:00Z', note: 'Reviewed long ago', revenue: 30, upstream: 12.5, profit: 17.5 }], total: 1, page: 1, pageSize: 20 });
+    mocks.overview.mockResolvedValue(overview({ mode: 'settled', day: '2020-01-01',
+      archive: { archivedAt: '2020-01-02T00:00:00Z', note: 'Reviewed long ago', version: 1, digest: 'hash' } }));
+    await mount('/profit?view=archives');
+    expect(mocks.overview).not.toHaveBeenCalled();
+    expect(bodyText()).toContain('Reviewed long ago');
+    await act(async () => button('查看日报')!.props.onClick());
+    expect(mocks.overview).toHaveBeenCalledWith(expect.objectContaining({ day: '2020-01-01' }));
+    expect(bodyText()).toContain('已归档 · 永久保留');
+    expect(scopeCheckboxes()).toHaveLength(0);
+    expect(mocks.dimensions).not.toHaveBeenCalled();
   });
 });

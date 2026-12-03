@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { asc, eq } from 'drizzle-orm';
+import { profitArchiveDigest, PROFIT_REPORT_VERSION } from './profitReportSnapshot.js';
 
 type DbModule = typeof import('../db/index.js');
 type BackupServiceModule = typeof import('./backupService.js');
@@ -50,10 +51,41 @@ describe('backupService', () => {
     await db.delete(schema.proxyVideoTasks).run();
     await db.delete(schema.events).run();
     await db.delete(schema.settings).run();
+    await db.delete(schema.profitReportArchives).run();
   });
 
   afterAll(() => {
     delete process.env.DATA_DIR;
+  });
+
+  it('exports confirmed profit reports and keeps a matching restored day immutable', async () => {
+    const report = {
+      mode: 'settled' as const, day: '2026-12-01', timeZone: 'Asia/Shanghai', generatedAt: '2026-12-02T00:00:00Z',
+      upstream: { amount: 5, sites: [{ siteId: 1, siteName: 'Removed site', amount: 5, status: 'settled' as const, asOf: null }],
+        coverage: { total: 1, settled: 1, stale: 0, missing: 0 }, oldestAsOf: null, newestAsOf: null },
+      downstream: { status: 'ok' as const, amount: 12, requests: 8, excluded: 0, excludedByGroup: 0, excludedByUser: 0,
+        configured: true, source: 'archive' as const },
+      profit: { amount: 7, margin: 7 / 12, low: 7, high: 7 },
+      groups: [], users: [], notices: [], filters: { groupIds: [4], exclusions: [], excludedGroupIds: [] }, analytics: null,
+    };
+    const payload = JSON.stringify(report);
+    const archiveRow = { day: report.day, version: PROFIT_REPORT_VERSION, timeZone: report.timeZone,
+      archivedAt: '2026-12-02T00:00:00Z', note: 'reviewed', revenue: 12, upstream: 5, profit: 7,
+      payload, digest: '' };
+    archiveRow.digest = profitArchiveDigest(archiveRow);
+    await db.insert(schema.profitReportArchives).values(archiveRow).run();
+    const backup = await backupService.exportBackup('preferences');
+    await db.delete(schema.profitReportArchives).run();
+    const section = (backup as { preferences: { settings: Array<{ key: string; value: unknown }>; profitReportArchives: typeof archiveRow[] } }).preferences;
+    expect(section.profitReportArchives).toHaveLength(1);
+    await backupService.importBackup(backup as any);
+    const conflicting = { ...archiveRow, note: 'conflicting later snapshot' };
+    conflicting.digest = profitArchiveDigest(conflicting);
+    await backupService.importBackup({ ...backup, preferences: {
+      ...section, profitReportArchives: [conflicting],
+    } } as any);
+    const restored = await db.select().from(schema.profitReportArchives).get();
+    expect(restored).toMatchObject({ day: report.day, note: 'reviewed', payload, digest: archiveRow.digest });
   });
 
   it('exports backup-owned config in v2.1 backups and still roundtrips core connection fields', async () => {

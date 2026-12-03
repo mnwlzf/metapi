@@ -13,9 +13,17 @@ const mocks = vi.hoisted(() => ({
   readScope: vi.fn(),
   saveScope: vi.fn(),
   saveExclusions: vi.fn(),
+  archive: vi.fn(),
+  archiveList: vi.fn(),
+  readArchive: vi.fn(),
 }));
 
 vi.mock('../../services/profitService.js', () => ({ getProfitOverview: mocks.overview }));
+vi.mock('../../services/profitReportArchiveStore.js', () => ({ listProfitReportArchives: mocks.archiveList, readProfitReportArchive: mocks.readArchive }));
+vi.mock('../../services/profitReportArchiveService.js', () => ({
+  archiveProfitReport: mocks.archive,
+  ProfitArchiveError: class extends Error { constructor(message: string, public statusCode = 400) { super(message); } },
+}));
 vi.mock('../../services/downstreamUsageService.js', () => ({ fetchDimensions: mocks.dimensions }));
 vi.mock('../../services/sub2apiReadOnlyDb.js', () => ({
   describeDbConfig: mocks.describe,
@@ -35,6 +43,7 @@ vi.mock('../../middleware/requestRateLimit.js', () => ({
 }));
 
 import { profitRoutes } from './profit.js';
+import { ProfitArchiveError } from '../../services/profitReportArchiveService.js';
 
 const UNCONFIGURED: ProfitOverview = {
   mode: 'today',
@@ -77,6 +86,27 @@ describe('profit API adapters', () => {
     expect(response.statusCode).toBe(200);
     expect(response.json().downstream.configured).toBe(false);
     expect(response.json().notices[0].code).toBe('downstream-db-unconfigured');
+  });
+
+  it('adapts archive browsing and returns 404 for a missing archive', async () => {
+    const instance = await app();
+    mocks.archiveList.mockResolvedValue({ items: [], total: 0, page: 2, pageSize: 20 });
+    expect((await instance.inject('/api/profit/archives?page=2&month=2020-01')).statusCode).toBe(200);
+    expect(mocks.archiveList).toHaveBeenCalledWith({ page: 2, month: '2020-01' });
+    mocks.readArchive.mockResolvedValue(null);
+    expect((await instance.inject('/api/profit/archives/2020-01-01')).statusCode).toBe(404);
+    expect(mocks.readArchive).toHaveBeenCalledWith('2020-01-01');
+  });
+
+  it('delegates confirmation and preserves preview-conflict status', async () => {
+    const instance = await app();
+    const payload = { day: '2020-01-01', revision: 'old', groupIds: [7], exclusions: [], note: 'reviewed' };
+    mocks.archive.mockRejectedValue(new ProfitArchiveError('refresh required', 409));
+    const response = await instance.inject({ method: 'POST', url: '/api/profit/archives', payload });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ message: 'refresh required' });
+    expect(mocks.archive).toHaveBeenCalledWith(payload);
+    expect(mocks.overview).not.toHaveBeenCalled();
   });
 
   it('parses the scope, the pair exclusions and the day and passes them through once', async () => {

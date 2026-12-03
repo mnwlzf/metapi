@@ -96,6 +96,7 @@ function mapColumnType(dialect: SqlDialect, columnName: string, column: SchemaCo
       case 'json':
         return 'JSON';
       case 'text':
+        if (column.largeText) return 'LONGTEXT';
         return column.primaryKey || column.defaultValue != null ? 'VARCHAR(191)' : 'TEXT';
       default:
         return 'TEXT';

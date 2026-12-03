@@ -25,6 +25,10 @@ describe('schema contract generation', () => {
       primaryKey: false,
     });
     expect(contract.tables.proxy_video_tasks).toBeDefined();
+    expect(contract.tables.profit_report_archives.columns.day.primaryKey).toBe(true);
+    expect(contract.tables.profit_report_archives.columns.payload.notNull).toBe(true);
+    expect(contract.tables.profit_report_archives.columns.payload.largeText).toBe(true);
+    expect(contract.tables.profit_report_archives.columns.expires_at).toBeUndefined();
     expect(contract.tables.route_channels.columns.source_model).toBeDefined();
     expect(contract.tables.route_channels.columns.last_selected_at).toBeDefined();
     expect(contract.tables.route_channels.columns.consecutive_fail_count).toMatchObject({

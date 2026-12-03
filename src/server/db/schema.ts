@@ -559,6 +559,22 @@ export const settings = sqliteTable('settings', {
   value: text('value'), // JSON
 });
 
+// Confirmed accounting reports are permanent, independent of cache/log retention
+// and site/group lifecycles. A day is inserted once and never recomputed in place.
+const reportText = customType<{ data: string; driverData: string }>({ dataType: () => 'longtext' });
+export const profitReportArchives = sqliteTable('profit_report_archives', {
+  day: text('day').primaryKey(),
+  version: integer('version').notNull(),
+  timeZone: text('time_zone').notNull(),
+  archivedAt: text('archived_at').notNull(),
+  note: text('note').notNull(),
+  revenue: real('revenue').notNull(),
+  upstream: real('upstream').notNull(),
+  profit: real('profit').notNull(),
+  payload: reportText('payload').notNull(),
+  digest: text('digest').notNull(),
+});
+
 export const adminSnapshots = sqliteTable('admin_snapshots', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   namespace: text('namespace').notNull(),

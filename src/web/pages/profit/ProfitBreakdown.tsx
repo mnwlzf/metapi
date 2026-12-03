@@ -12,8 +12,9 @@ type Common = { total: number | null; isMobile: boolean };
  * decision affects. Grouping makes the unit of the decision explicit — exclusions
  * are per group × user — and shows each group's subtotal.
  */
-export function ProfitUsersByGroup({ users, total, isMobile, onToggleUser }: Common & {
+export function ProfitUsersByGroup({ users, total, isMobile, onToggleUser, readOnly = false }: Common & {
   users: ProfitUserRow[];
+  readOnly?: boolean;
   onToggleUser: (groupId: number, userId: number) => void;
 }) {
   if (users.length === 0) {
@@ -50,7 +51,7 @@ export function ProfitUsersByGroup({ users, total, isMobile, onToggleUser }: Com
                     <input
                       type="checkbox"
                       checked={!row.excluded}
-                      disabled={row.excludedByGroup}
+                      disabled={readOnly || row.excludedByGroup}
                       onChange={() => onToggleUser(row.groupId, row.userId)}
                     />
                     <span>{row.excludedByGroup ? tr('整组排除') : tr('计入')}</span>
@@ -100,7 +101,7 @@ export function ProfitUsersByGroup({ users, total, isMobile, onToggleUser }: Com
                         <input
                           type="checkbox"
                           checked={!row.excluded}
-                          disabled={row.excludedByGroup}
+                          disabled={readOnly || row.excludedByGroup}
                           aria-label={`${entry.name} ${row.userName} ${tr('计入')}`}
                           onChange={() => onToggleUser(row.groupId, row.userId)}
                         />

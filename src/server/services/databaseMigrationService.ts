@@ -49,6 +49,7 @@ type BackupSnapshot = {
   };
   preferences: {
     settings: Array<{ key: string; value: unknown }>;
+    profitReportArchives?: Array<Record<string, unknown>>;
   };
 };
 
@@ -77,6 +78,7 @@ export interface DatabaseMigrationSummary {
     downstreamApiKeys: number;
     events: number;
     settings: number;
+    profitReportArchives: number;
   };
 }
 
@@ -296,6 +298,7 @@ async function toBackupSnapshot(): Promise<BackupSnapshot> {
     },
     preferences: {
       settings: settingsRows.map((row) => ({ key: row.key, value: parseSettingValue(row.value) })),
+      profitReportArchives: await db.select().from(schema.profitReportArchives).all() as Array<Record<string, unknown>>,
     },
   };
 }
@@ -307,7 +310,8 @@ async function createClient(input: NormalizedDatabaseMigrationInput): Promise<Sq
 async function ensureTargetState(client: SqlClient, overwrite: boolean): Promise<void> {
   const siteCount = await client.queryScalar(`SELECT COUNT(*) FROM ${quoteIdent(client.dialect, 'sites')}`);
   const settingCount = await client.queryScalar(`SELECT COUNT(*) FROM ${quoteIdent(client.dialect, 'settings')}`);
-  if (!overwrite && (siteCount > 0 || settingCount > 0)) {
+  const archiveCount = await client.queryScalar(`SELECT COUNT(*) FROM ${quoteIdent(client.dialect, 'profit_report_archives')}`);
+  if (!overwrite && (siteCount > 0 || settingCount > 0 || archiveCount > 0)) {
     throw new Error('目标数据库已包含数据。若确认覆盖，请勾选“覆盖目标数据库现有数据”');
   }
 }
@@ -319,6 +323,7 @@ async function clearTargetData(client: SqlClient): Promise<void> {
     // makes the projector skip the freshly imported logs entirely.
     'analytics_projection_checkpoints',
     'admin_snapshots',
+    'profit_report_archives',
     'intelligence_probe_logs',
     'intelligence_probe_keys',
     'proxy_debug_attempts',
@@ -531,6 +536,10 @@ function buildStatements(
   }
 
   for (const [table, rows, mapping] of [
+    ['profit_report_archives', snapshot.preferences.profitReportArchives || [], {
+      day: 'day', version: 'version', time_zone: 'timeZone', archived_at: 'archivedAt', note: 'note',
+      revenue: 'revenue', upstream: 'upstream', profit: 'profit', payload: 'payload', digest: 'digest',
+    }],
     ['intelligence_probe_keys', snapshot.accounts.intelligenceProbeKeys || [], {
       id: 'id', account_id: 'accountId', token_id: 'tokenId', mode: 'mode', model: 'model', last_run_at: 'lastRunAt',
       last_quality: 'lastQuality', last_reason: 'lastReason', last_model: 'lastModel', last_run_id: 'lastRunId',
@@ -934,6 +943,7 @@ export async function migrateCurrentDatabase(input: DatabaseMigrationInput): Pro
       downstreamApiKeys: snapshot.accounts.downstreamApiKeys.length,
       events: snapshot.accounts.events.length,
       settings: snapshot.preferences.settings.length,
+      profitReportArchives: snapshot.preferences.profitReportArchives?.length ?? 0,
       routeGroupSources: snapshot.accounts.routeGroupSources.length,
     },
   };

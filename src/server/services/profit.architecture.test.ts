@@ -17,4 +17,16 @@ describe('profit analytics boundaries', () => {
     expect(page).toContain("from './ProfitUsageAnalysis.js'");
     expect(page).not.toMatch(/from ['"]\.\.\/[^'"]*pages\//);
   });
+
+  it('keeps confirmed reports out of expiring caches and current rule evaluation', () => {
+    const store = source('./profitReportArchiveStore.ts');
+    expect(store).toContain('schema.profitReportArchives');
+    expect(store).not.toMatch(/adminSnapshot|expiresAt|\.delete\(|onConflictDoUpdate/);
+    const snapshot = source('./profitReportSnapshot.ts');
+    expect(snapshot).not.toMatch(/from ['"].*(?:db\/|routes|profitService)/);
+    const service = source('./profitService.ts');
+    expect(service.indexOf('readProfitReportArchive(requestedDay)')).toBeLessThan(service.indexOf('await getUsageCollectionConfig()'));
+    expect(source('./backupService.ts')).toContain('insertProfitReportArchive(row, tx)');
+    expect(source('./databaseMigrationService.ts')).toContain("['profit_report_archives', snapshot.preferences.profitReportArchives");
+  });
 });

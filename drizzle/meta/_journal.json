@@ -400,6 +400,13 @@
       "when": 1796169600000,
       "tag": "0057_intelligence_probe",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1796262823146,
+      "tag": "0058_profit_report_archives",
+      "breakpoints": true
     }
   ]
 }

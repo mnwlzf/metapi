@@ -5,7 +5,7 @@ import { tr } from '../../i18n.js';
 import { count, money, percent, share } from './profitModel.js';
 import './usageAnalysis.css';
 
-type View = 'models' | 'users' | 'resources';
+type View = 'models' | 'groups' | 'users' | 'resources';
 const tokens = (row: ProfitUsageAggregate) => row.inputTokens + row.outputTokens + row.cacheCreationTokens + row.cacheReadTokens;
 const cacheShare = (row: ProfitUsageAggregate) => {
   const input = row.inputTokens + row.cacheCreationTokens + row.cacheReadTokens;
@@ -24,12 +24,15 @@ export default function ProfitUsageAnalysis({ data, isMobile }: { data: ProfitOv
     if (!analytics) return [];
     const source = view === 'users'
       ? analytics.users.map((row) => ({ ...row, key: String(row.userId), name: row.userName || `#${row.userId}`, meta: `#${row.userId} · ${row.groups} ${tr('个分组')}` }))
-      : analytics.models.map((row) => ({ ...row, key: row.model, name: row.model, meta: `${row.users} ${tr('个活跃用户')}` }));
+      : view === 'groups' ? analytics.groups.map((row) => ({ ...row, key: String(row.groupId),
+        name: data.groups.find((group) => group.groupId === row.groupId)?.groupName || `#${row.groupId}`,
+        meta: `#${row.groupId} · ${row.users} ${tr('个活跃用户')} · ${row.models} ${tr('个模型')}` }))
+        : analytics.models.map((row) => ({ ...row, key: row.model, name: row.model, meta: `${row.users} ${tr('个活跃用户')}` }));
     const needle = search.trim().toLowerCase();
     return source.filter((row) => `${row.name} ${row.key}`.toLowerCase().includes(needle))
       .sort((a, b) => (sort === 'requests' ? b.requests - a.requests : sort === 'tokens' ? tokens(b) - tokens(a)
         : sort === 'downstream' ? b.downstream - a.downstream : b.revenue - a.revenue) || a.name.localeCompare(b.name));
-  }, [analytics, view, search, sort]);
+  }, [analytics, data.groups, view, search, sort]);
   useEffect(() => { setPage(1); }, [view, search, sort, data.day]);
 
   if (!analytics) return <section className="card profit-section pa-section">
@@ -45,7 +48,7 @@ export default function ProfitUsageAnalysis({ data, isMobile }: { data: ProfitOv
   const rows = ranked.slice((current - 1) * 10, current * 10);
   const maxHour = Math.max(1, ...analytics.hours.map((row) => row[hourMetric]));
   const peak = analytics.hours.reduce((best, row) => row.requests > best.requests ? row : best, analytics.hours[0]);
-  const labels: Array<[View, () => string]> = [['models', () => tr('模型贡献')], ['users', () => tr('用户贡献')], ['resources', () => tr('资源与计费')]];
+  const labels: Array<[View, () => string]> = [['models', () => tr('模型贡献')], ['groups', () => tr('分组贡献')], ['users', () => tr('用户贡献')], ['resources', () => tr('资源与计费')]];
 
   return <section className="card profit-section pa-section" aria-label={tr('用量与贡献分析')}>
     <header className="pa-heading"><div><h3>{tr('用量与贡献分析')}</h3>
@@ -63,8 +66,8 @@ export default function ProfitUsageAnalysis({ data, isMobile }: { data: ProfitOv
 
     {view !== 'resources' ? <>
       <div className="pa-ranking-tools"><input className="input" type="search" value={search}
-        aria-label={view === 'users' ? tr('搜索贡献用户') : tr('搜索模型')}
-        placeholder={view === 'users' ? tr('搜索用户名称或 ID') : tr('搜索模型名称')}
+        aria-label={view === 'users' ? tr('搜索贡献用户') : view === 'groups' ? tr('搜索贡献分组') : tr('搜索模型')}
+        placeholder={view === 'users' ? tr('搜索用户名称或 ID') : view === 'groups' ? tr('搜索分组名称或 ID') : tr('搜索模型名称')}
         onChange={(event) => setSearch(event.target.value)} />
         <select className="input" aria-label={tr('贡献排序')} value={sort} onChange={(event) => setSort(event.target.value)}>
           <option value="revenue">{tr('按计入金额')}</option><option value="downstream">{tr('按原始消费')}</option>
@@ -79,7 +82,7 @@ export default function ProfitUsageAnalysis({ data, isMobile }: { data: ProfitOv
           <MobileField label={tr('缓存读取占比')} value={percent(cacheShare(row))} />
         </MobileCard>)}</div>
           : <div className="profit-table-wrap"><table className="data-table pa-table"><thead><tr>
-            <th>{view === 'users' ? tr('用户') : tr('模型')}</th><th className="profit-amount">{tr('计入核算')}</th>
+            <th>{view === 'users' ? tr('用户') : view === 'groups' ? tr('分组') : tr('模型')}</th><th className="profit-amount">{tr('计入核算')}</th>
             <th className="profit-amount">{tr('原始消费')}</th><th className="profit-amount">{tr('请求数')}</th>
             <th className="profit-amount">Token</th><th className="profit-amount">{tr('缓存读取占比')}</th>
             <th className="profit-amount">{tr('贡献占比')}</th>
@@ -90,7 +93,7 @@ export default function ProfitUsageAnalysis({ data, isMobile }: { data: ProfitOv
             <td className="profit-amount"><div className="pa-share"><i style={{ width: `${Math.max(0, Math.min(100, totals.revenue > 0 ? row.revenue / totals.revenue * 100 : 0))}%` }} /></div>
               <small>{share(row.revenue, totals.revenue)}</small></td>
           </tr>)}</tbody></table></div>}
-      <div className="pg-pagination"><span>{ranked.length} {view === 'users' ? tr('个用户') : tr('个模型')}</span><div>
+      <div className="pg-pagination"><span>{ranked.length} {view === 'users' ? tr('个用户') : view === 'groups' ? tr('个分组') : tr('个模型')}</span><div>
         <button className="btn btn-ghost" disabled={current === 1} onClick={() => setPage(current - 1)}>{tr('上一页')}</button>
         <span>{current} / {pages}</span><button className="btn btn-ghost" disabled={current === pages} onClick={() => setPage(current + 1)}>{tr('下一页')}</button>
       </div></div>

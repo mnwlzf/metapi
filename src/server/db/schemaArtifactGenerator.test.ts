@@ -172,4 +172,11 @@ describe('schema artifact generator', () => {
 
     expect(() => generateDialectArtifacts(current, previous)).toThrow(/non-additive schema diff/i);
   });
+
+  it('generates large permanent report storage without the MySQL TEXT size limit', () => {
+    const contract = readSchemaContract();
+    const artifacts = generateDialectArtifacts(contract);
+    expect(artifacts.mysqlBootstrap).toContain('`payload` LONGTEXT NOT NULL');
+    expect(artifacts.postgresBootstrap).toContain('"payload" TEXT NOT NULL');
+  });
 });

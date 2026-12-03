@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   config: vi.fn(),
   records: vi.fn(),
   scope: vi.fn(),
+  readReportArchive: vi.fn(),
 }));
 
 vi.mock('../db/index.js', () => ({
@@ -31,6 +32,7 @@ vi.mock('./profitDayStore.js', () => ({
   writeProfitDay: mocks.writeProfitDay,
 }));
 vi.mock('./profitScopeStore.js', () => ({ readProfitScope: mocks.scope }));
+vi.mock('./profitReportArchiveStore.js', () => ({ readProfitReportArchive: mocks.readReportArchive }));
 vi.mock('./downstreamUsageService.js', () => ({ fetchDownstreamDay: mocks.fetchDownstreamDay }));
 vi.mock('./usageCollectionService.js', () => ({ settleUsageDay: mocks.settleUsageDay }));
 vi.mock('./usageCollectionStore.js', () => ({
@@ -69,6 +71,7 @@ describe('profit downstream scope and archive', () => {
     mocks.config.mockResolvedValue({ timeZone: TIME_ZONE, defaults: {}, sites: {} });
     mocks.records.mockResolvedValue([]);
     mocks.readProfitDay.mockResolvedValue(null);
+    mocks.readReportArchive.mockResolvedValue(null);
     mocks.settleUsageDay.mockResolvedValue([
       { accountId: 11, siteId: 1, siteName: 'site-1', status: 'settled', amount: 10, asOf: `${YESTERDAY}T16:30:00.000Z` },
     ]);
@@ -301,5 +304,30 @@ describe('profit downstream scope and archive', () => {
     expect(result.notices.map((notice) => notice.code)).toContain('downstream-db-error');
     expect(result.notices.map((notice) => notice.code)).not.toContain('downstream-scope-required');
     expect(result.analytics).toBeNull();
+  });
+
+  it('reads a confirmed old report before consulting any current config or source', async () => {
+    const day = '2020-01-01';
+    const frozen = { day, archive: { archivedAt: '2020-01-02' }, filters: { groupIds: [99] } };
+    mocks.readReportArchive.mockResolvedValue(frozen);
+    mocks.config.mockRejectedValue(new Error('current config unavailable'));
+    expect(await getProfitOverview({ mode: 'settled', day, groupIds: [7], exclusions: [] })).toEqual(frozen);
+    expect(mocks.config).not.toHaveBeenCalled();
+    expect(mocks.scope).not.toHaveBeenCalled();
+    expect(mocks.fetchDownstreamDay).not.toHaveBeenCalled();
+    expect(mocks.settleUsageDay).not.toHaveBeenCalled();
+    expect(mocks.writeProfitDay).not.toHaveBeenCalled();
+  });
+
+  it('does not clamp dates to a different historical day', async () => {
+    const day = '2020-01-01';
+    expect((await getProfitOverview({ mode: 'settled', day, groupIds: [7] })).day).toBe(day);
+    expect(mocks.fetchDownstreamDay).toHaveBeenCalledWith(expect.objectContaining({ day }));
+  });
+
+  it('never marks a partially collected raw history final', async () => {
+    mocks.settleUsageDay.mockResolvedValue([{ siteId: 1, status: 'in-day', amount: 5, asOf: null }]);
+    await getProfitOverview({ mode: 'settled', day: YESTERDAY, groupIds: [7] });
+    expect(mocks.writeProfitDay).toHaveBeenCalledWith(expect.objectContaining({ final: false }));
   });
 });

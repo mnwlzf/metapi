@@ -14,6 +14,8 @@ import type {
 import { fetchDownstreamDay, type DownstreamUsageRow } from './downstreamUsageService.js';
 import { readProfitDay, writeProfitDay, type ProfitDayGrainRow, type ProfitDayRecord } from './profitDayStore.js';
 import { readProfitScope } from './profitScopeStore.js';
+import { readProfitReportArchive } from './profitReportArchiveStore.js';
+import { profitReportRevision } from './profitReportSnapshot.js';
 import { buildProfitAnalytics } from './profitAnalytics.js';
 import { getUsageCollectionConfig, listUsageCollectedRecords } from './usageCollectionStore.js';
 import { shiftUsageDay, usageDay, zonedDayEndUtc } from './usageCollectionPolicy.js';
@@ -40,7 +42,6 @@ import { settleUsageDay } from './usageCollectionService.js';
  */
 
 const SUPPORTED_PLATFORM = 'sub2api';
-const MAX_HISTORY_DAYS = 31;
 
 export type ProfitQuery = {
   mode: ProfitMode;
@@ -61,6 +62,12 @@ function parseDay(value: unknown): string | null {
 }
 
 export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverview> {
+  // Confirmed reports bypass today's timezone, sites, scope and all collectors.
+  const requestedDay = parseDay(query.day);
+  if (query.mode === 'settled' && requestedDay) {
+    const frozen = await readProfitReportArchive(requestedDay);
+    if (frozen) return frozen;
+  }
   const config = await getUsageCollectionConfig();
   const timeZone = config.timeZone || 'Asia/Shanghai';
   const today = usageDay(new Date(), timeZone);
@@ -79,7 +86,8 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   const closed = day < today;
 
   const sites = await loadSites();
-  const archive = closed ? await readProfitDay(day) : null;
+  const storedDay = closed ? await readProfitDay(day) : null;
+  const archive = storedDay?.timeZone === timeZone ? storedDay : null;
 
   const upstream = closed
     ? await buildSettledUpstream(day, sites, archive)
@@ -110,6 +118,7 @@ export async function getProfitOverview(query: ProfitQuery): Promise<ProfitOverv
   if (closed) {
     await archiveDay({ day, timeZone, downstream, upstream, archive });
   }
+  overview.revision = profitReportRevision(overview);
   return overview;
 }
 
@@ -117,8 +126,7 @@ function clampSettledDay(value: string | null, today: string): string {
   const fallback = shiftUsageDay(today, -1);
   if (!value) return fallback;
   if (value >= today) return fallback;
-  const earliest = shiftUsageDay(today, -MAX_HISTORY_DAYS);
-  return value < earliest ? earliest : value;
+  return value;
 }
 
 function normalizeIds(value: number[] | undefined): number[] {
@@ -496,7 +504,8 @@ async function archiveDay(input: {
   await writeProfitDay({
     day: input.day,
     timeZone: input.timeZone,
-    final: input.upstream.summary.amount !== null,
+    final: input.upstream.summary.amount !== null && input.upstream.summary.coverage.missing === 0
+      && input.upstream.summary.coverage.stale === 0,
     capturedAt,
     rows: grain,
     upstream: { amount: input.upstream.summary.amount, sites: upstreamSites },
